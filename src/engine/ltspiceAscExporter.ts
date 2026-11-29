@@ -736,7 +736,7 @@ export function generateDcDcLtspiceAsc(
         720,
         768,
         'B_GSR1',
-        'V={VGS_DRV}*0.5*(1+tanh(18*(-V(sec_p)-0.06)))'
+        `V=${res.secDevice.tech.includes('SiC') ? 15 : 10}*0.5*(1+tanh(25*(-V(sec_p)-0.05)))`
       );
       asc.flag(720, 752, 'gsr1');
       asc.wirePath([[720, 752], bgsr1.pos]);
@@ -748,19 +748,20 @@ export function generateDcDcLtspiceAsc(
         720,
         992,
         'B_GSR2',
-        'V={VGS_DRV}*0.5*(1+tanh(18*(-V(sec_n)-0.06)))'
+        `V=${res.secDevice.tech.includes('SiC') ? 15 : 10}*0.5*(1+tanh(25*(-V(sec_n)-0.05)))`
       );
       asc.flag(720, 976, 'gsr2');
       asc.wirePath([[720, 976], bgsr2.pos]);
       asc.wirePath([bgsr2.neg, [720, 1088]]);
       asc.gnd(720, 1088);
     } else {
+      const srVgsAsc = res.secDevice.tech.includes('SiC') ? 15 : 10;
       const bgsr1 = asc.placeVerticalSource(
         'bv',
         720,
         768,
         'B_GSR1',
-        'V={VGS_DRV}*0.5*(1+tanh(18*(V(sec_p)-V(v_rect)-0.06)))'
+        `V=${srVgsAsc}*0.5*(1+tanh(25*(V(sec_p)-V(v_rect)-0.05)))`
       );
       asc.flag(720, 752, 'gsr1');
       asc.wirePath([[720, 752], bgsr1.pos]);
@@ -772,7 +773,7 @@ export function generateDcDcLtspiceAsc(
         720,
         992,
         'B_GSR2',
-        'V={VGS_DRV}*0.5*(1+tanh(18*(-V(sec_p)-0.06)))'
+        `V=${srVgsAsc}*0.5*(1+tanh(25*(-V(sec_p)-0.05)))`
       );
       asc.flag(720, 976, 'gsr2');
       asc.wirePath([[720, 976], bgsr2.pos]);
@@ -784,7 +785,7 @@ export function generateDcDcLtspiceAsc(
         864,
         768,
         'B_GSR3',
-        'V={VGS_DRV}*0.5*(1+tanh(18*(V(sec_n)-V(v_rect)-0.06)))'
+        `V=${srVgsAsc}*0.5*(1+tanh(25*(V(sec_n)-V(v_rect)-0.05)))`
       );
       asc.flag(864, 752, 'gsr3');
       asc.wirePath([[864, 752], bgsr3.pos]);
@@ -796,7 +797,7 @@ export function generateDcDcLtspiceAsc(
         864,
         992,
         'B_GSR4',
-        'V={VGS_DRV}*0.5*(1+tanh(18*(-V(sec_n)-0.06)))'
+        `V=${srVgsAsc}*0.5*(1+tanh(25*(-V(sec_n)-0.05)))`
       );
       asc.flag(864, 976, 'gsr4');
       asc.wirePath([[864, 976], bgsr4.pos]);

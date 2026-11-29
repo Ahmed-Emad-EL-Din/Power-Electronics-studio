@@ -1019,7 +1019,8 @@ function buildDcDcSrGateDriveQschLines(
   useSrMosfet: boolean,
   yRow: number,
   suffix = '',
-  secHasKelvin = false
+  secHasKelvin = false,
+  srVgsDrv = 10
 ): string[] {
   if (!useSrMosfet) return [];
   const secP = `sec_p${suffix}`;
@@ -1039,72 +1040,72 @@ function buildDcDcSrGateDriveQschLines(
     return [
       ...qsymBv(
         `B_GSR1${suffix}`,
-        `V=VGS_DRV*0.5*(1+tanh(18*(-V(${secP})-0.06)))`,
+        `V=${srVgsDrv}*0.5*(1+tanh(25*(-V(${secP})-0.05)))`,
         -10600,
         yRow,
         false
       ),
-      ...qsymGateDriverOut(`R_GSR1${suffix}`, '10', `${gsr1}_drv`, gsr1, -10600, yRow),
+      ...qsymGateDriverOut(`R_GSR1${suffix}`, '4.7', `${gsr1}_drv`, gsr1, -10600, yRow),
       wire(-10600, yRow - 200, -10600, yRow - 400, sk1),
       netLabel(-10600, yRow - 400, sk1),
 
       ...qsymBv(
         `B_GSR2${suffix}`,
-        `V=VGS_DRV*0.5*(1+tanh(18*(-V(${secN})-0.06)))`,
-        -7200,
+        `V=${srVgsDrv}*0.5*(1+tanh(25*(-V(${secN})-0.05)))`,
+        -6800,
         yRow,
         false
       ),
-      ...qsymGateDriverOut(`R_GSR2${suffix}`, '10', `${gsr2}_drv`, gsr2, -7200, yRow),
-      wire(-7200, yRow - 200, -7200, yRow - 400, sk2),
-      netLabel(-7200, yRow - 400, sk2),
+      ...qsymGateDriverOut(`R_GSR2${suffix}`, '4.7', `${gsr2}_drv`, gsr2, -6800, yRow),
+      wire(-6800, yRow - 200, -6800, yRow - 400, sk2),
+      netLabel(-6800, yRow - 400, sk2),
     ];
   }
 
   return [
     ...qsymBv(
       `B_GSR1${suffix}`,
-      `V=VGS_DRV*0.5*(1+tanh(18*(V(${secP})-V(${vRectSec})-0.06)))`,
+      `V=${srVgsDrv}*0.5*(1+tanh(25*(V(${secP})-V(${vRectSec})-0.05)))`,
       -10600,
       yRow,
       false
     ),
-    ...qsymGateDriverOut(`R_GSR1${suffix}`, '10', `${gsr1}_drv`, gsr1, -10600, yRow),
+    ...qsymGateDriverOut(`R_GSR1${suffix}`, '4.7', `${gsr1}_drv`, gsr1, -10600, yRow),
     wire(-10600, yRow - 200, -10600, yRow - 400, sk1Fb),
     netLabel(-10600, yRow - 400, sk1Fb),
 
     ...qsymBv(
       `B_GSR2${suffix}`,
-      `V=VGS_DRV*0.5*(1+tanh(18*(-V(${secP})-0.06)))`,
-      -7200,
+      `V=${srVgsDrv}*0.5*(1+tanh(25*(-V(${secP})-0.05)))`,
+      -6800,
       yRow,
       false
     ),
-    ...qsymGateDriverOut(`R_GSR2${suffix}`, '10', `${gsr2}_drv`, gsr2, -7200, yRow),
-    wire(-7200, yRow - 200, -7200, yRow - 400, sk2),
-    netLabel(-7200, yRow - 400, sk2),
+    ...qsymGateDriverOut(`R_GSR2${suffix}`, '4.7', `${gsr2}_drv`, gsr2, -6800, yRow),
+    wire(-6800, yRow - 200, -6800, yRow - 400, sk2),
+    netLabel(-6800, yRow - 400, sk2),
 
     ...qsymBv(
       `B_GSR3${suffix}`,
-      `V=VGS_DRV*0.5*(1+tanh(18*(V(${secN})-V(${vRectSec})-0.06)))`,
-      -3800,
+      `V=${srVgsDrv}*0.5*(1+tanh(25*(V(${secN})-V(${vRectSec})-0.05)))`,
+      -3000,
       yRow,
       false
     ),
-    ...qsymGateDriverOut(`R_GSR3${suffix}`, '10', `${gsr3}_drv`, gsr3, -3800, yRow),
-    wire(-3800, yRow - 200, -3800, yRow - 400, sk3Fb),
-    netLabel(-3800, yRow - 400, sk3Fb),
+    ...qsymGateDriverOut(`R_GSR3${suffix}`, '4.7', `${gsr3}_drv`, gsr3, -3000, yRow),
+    wire(-3000, yRow - 200, -3000, yRow - 400, sk3Fb),
+    netLabel(-3000, yRow - 400, sk3Fb),
 
     ...qsymBv(
       `B_GSR4${suffix}`,
-      `V=VGS_DRV*0.5*(1+tanh(18*(-V(${secN})-0.06)))`,
-      -400,
+      `V=${srVgsDrv}*0.5*(1+tanh(25*(-V(${secN})-0.05)))`,
+      800,
       yRow,
       false
     ),
-    ...qsymGateDriverOut(`R_GSR4${suffix}`, '10', `${gsr4}_drv`, gsr4, -400, yRow),
-    wire(-400, yRow - 200, -400, yRow - 400, sk4Fb),
-    netLabel(-400, yRow - 400, sk4Fb),
+    ...qsymGateDriverOut(`R_GSR4${suffix}`, '4.7', `${gsr4}_drv`, gsr4, 800, yRow),
+    wire(800, yRow - 200, 800, yRow - 400, sk4Fb),
+    netLabel(800, yRow - 400, sk4Fb),
   ];
 }
 
@@ -1275,9 +1276,9 @@ function buildDcDcPowerStageLines(
       netLabel(800, 1400 + dy, swa),
       wire(800, 1400 + dy, 1000, 1400 + dy, swa),
       ...qsymL(`L_LK${suffix}`, `${passives.Llk_uH.toFixed(2)}u`, 1200, 1400 + dy, 2, false, `Rser=${llkRser}`),
-      wire(1400, 1400 + dy, 1900, 1400 + dy, priLk),
-      wire(1900, 1400 + dy, 2500, 1400 + dy, priLk),
-      netLabel(1900, 1400 + dy, priLk),
+      wire(1400, 1400 + dy, 1650, 1400 + dy, priLk),
+      wire(1650, 1400 + dy, 2500, 1400 + dy, priLk),
+      netLabel(1650, 1400 + dy, priLk),
       ...qsymC(
         res.isLLC ? `C_RES${suffix}` : `C_BLK${suffix}`,
         res.isLLC ? `${passives.Cr_nF.toFixed(1)}n` : `${passives.Cblk_uF.toFixed(2)}u`,
@@ -1310,13 +1311,13 @@ function buildDcDcPowerStageLines(
     // Primary Clamp Variant (pri-diode-clamp vs active-clamp vs rc-snubber)
     if (!res.isLLC && state.clampVariant === 'pri-diode-clamp') {
       out.push(
-        ...qsymDiodeNative(`D_CLMP1${suffix}`, res.priClampDiode.mpn, 1900, 2200 + dy, 0),
-        wire(1900, 1400 + dy, 1900, 2000 + dy, priLk),
-        netLabel(1900, 2400 + dy, 'vin_pos'),
-        ...qsymDiodeNative(`D_CLMP2${suffix}`, res.priClampDiode.mpn, 1900, 400 + dy, 0),
-        wire(1900, 600 + dy, 1900, 1400 + dy, priLk),
-        wire(1900, 200 + dy, 1900, 0 + dy, 'GND'),
-        netLabel(1900, 0 + dy, 'GND')
+        ...qsymDiodeNative(`D_CLMP1${suffix}`, res.priClampDiode.mpn, 1650, 2200 + dy, 0),
+        wire(1650, 1400 + dy, 1650, 2000 + dy, priLk),
+        netLabel(1650, 2400 + dy, 'vin_pos'),
+        ...qsymDiodeNative(`D_CLMP2${suffix}`, res.priClampDiode.mpn, 1650, 400 + dy, 0),
+        wire(1650, 600 + dy, 1650, 1400 + dy, priLk),
+        wire(1650, 200 + dy, 1650, 0 + dy, 'GND'),
+        netLabel(1650, 0 + dy, 'GND')
       );
     } else if (!res.isLLC && state.clampVariant === 'active-clamp') {
       const clmpMid = suffix ? `clmp_mid${suffix}` : 'clmp_mid';
@@ -1793,9 +1794,10 @@ function buildDcDcQsch(
         netLabel(-1200, -3100, sk4)
       );
     }
-    lines.push(...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100, '', secHasKelvin));
+    lines.push(...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100, '', secHasKelvin, res.secDevice.tech.includes('SiC') ? 15 : 10));
   } else {
     // PSFB Phase-Shift PWM (1-Phase & 2-Phase Interleaved): continuous time/TSW carrier (no sawtooth flyback glitch, no I(R_ISNS) algebraic loop)
+    const srVgsDrv = res.secDevice.tech.includes('SiC') ? 15 : 10;
     const dCmdExpr =
       state.controlType === 'pcmc' || state.controlType === 'acmc'
         ? `V=limit((V(comp_node)+4*(V(ref_node)-V(fb_node)))*0.25,0.08,0.92)`
@@ -1812,34 +1814,34 @@ function buildDcDcQsch(
       wire(-1600, -1600, -1600, -1800, sk2),
       netLabel(-1600, -1800, sk2),
 
-      ...qsymBv('B_DCMD', dCmdExpr, -8400, -2700, false),
-      wire(-8400, -2500, -8400, -2300, 'd_cmd_dc'),
-      netLabel(-8400, -2300, 'd_cmd_dc'),
-      wire(-8400, -2900, -8400, -3100, 'GND'),
-      netLabel(-8400, -3100, 'GND'),
+      ...qsymBv('B_DCMD', dCmdExpr, -10400, -2700, false),
+      wire(-10400, -2500, -10400, -2300, 'd_cmd_dc'),
+      netLabel(-10400, -2300, 'd_cmd_dc'),
+      wire(-10400, -2900, -10400, -3100, 'GND'),
+      netLabel(-10400, -3100, 'GND'),
 
       ...qsymBv(
         'B_G3',
         'V=VGS_DRV*0.5*(1+tanh(25*(sin(2*PI*(time/TSW)-PI*V(d_cmd_dc)-PI*TDEAD/TSW)-sin(PI*TDEAD/TSW))))',
-        -4600,
+        -5600,
         -2700,
         false
       ),
-      ...qsymGateDriverOut('R_G3', '4.7', 'g3_drv', 'g3', -4600, -2700),
-      wire(-4600, -2900, -4600, -3100, sk3),
-      netLabel(-4600, -3100, sk3),
+      ...qsymGateDriverOut('R_G3', '4.7', 'g3_drv', 'g3', -5600, -2700),
+      wire(-5600, -2900, -5600, -3100, sk3),
+      netLabel(-5600, -3100, sk3),
 
       ...qsymBv(
         'B_G4',
         'V=VGS_DRV*0.5*(1+tanh(25*(-sin(2*PI*(time/TSW)-PI*V(d_cmd_dc)-PI*TDEAD/TSW)-sin(PI*TDEAD/TSW))))',
-        -800,
+        -200,
         -2700,
         false
       ),
-      ...qsymGateDriverOut('R_G4', '4.7', 'g4_drv', 'g4', -800, -2700),
-      wire(-800, -2900, -800, -3100, sk4),
-      netLabel(-800, -3100, sk4),
-      ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100, '', secHasKelvin)
+      ...qsymGateDriverOut('R_G4', '4.7', 'g4_drv', 'g4', -200, -2700),
+      wire(-200, -2900, -200, -3100, sk4),
+      netLabel(-200, -3100, sk4),
+      ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100, '', secHasKelvin, srVgsDrv)
     );
 
     if (state.topology === 'psfb-2ph') {
@@ -1849,38 +1851,38 @@ function buildDcDcQsch(
       const sk4_2 = useKelvinPri ? 'sk4_2' : 'GND';
       // Phase-2 90-deg interleaved gate drivers
       lines.push(
-        ...qsymV('V_G1_2', `PULSE(0 ${vgsDrv} {0.25*TSW} 15n 15n {TON} {TSW})`, -8400, -5500, 0, false),
-        ...qsymGateDriverOut('R_G1_2', '4.7', 'g1_2_drv', 'g1_2', -8400, -5500),
-        wire(-8400, -5700, -8400, -5900, sk1_2),
-        netLabel(-8400, -5900, sk1_2),
+        ...qsymV('V_G1_2', `PULSE(0 ${vgsDrv} {0.25*TSW} 15n 15n {TON} {TSW})`, -9800, -5500, 0, false),
+        ...qsymGateDriverOut('R_G1_2', '4.7', 'g1_2_drv', 'g1_2', -9800, -5500),
+        wire(-9800, -5700, -9800, -5900, sk1_2),
+        netLabel(-9800, -5900, sk1_2),
 
-        ...qsymV('V_G2_2', `PULSE(0 ${vgsDrv} {0.75*TSW} 15n 15n {TON} {TSW})`, -6400, -5500, 0, false),
-        ...qsymGateDriverOut('R_G2_2', '4.7', 'g2_2_drv', 'g2_2', -6400, -5500),
-        wire(-6400, -5700, -6400, -5900, sk2_2),
-        netLabel(-6400, -5900, sk2_2),
+        ...qsymV('V_G2_2', `PULSE(0 ${vgsDrv} {0.75*TSW} 15n 15n {TON} {TSW})`, -7400, -5500, 0, false),
+        ...qsymGateDriverOut('R_G2_2', '4.7', 'g2_2_drv', 'g2_2', -7400, -5500),
+        wire(-7400, -5700, -7400, -5900, sk2_2),
+        netLabel(-7400, -5900, sk2_2),
 
         ...qsymBv(
           'B_G3_2',
           'V=VGS_DRV*0.5*(1+tanh(25*(sin(2*PI*(time/TSW-0.25)-PI*V(d_cmd_dc)-PI*TDEAD/TSW)-sin(PI*TDEAD/TSW))))',
-          -4200,
+          -4800,
           -5500,
           false
         ),
-        ...qsymGateDriverOut('R_G3_2', '4.7', 'g3_2_drv', 'g3_2', -4200, -5500),
-        wire(-4200, -5700, -4200, -5900, sk3_2),
-        netLabel(-4200, -5900, sk3_2),
+        ...qsymGateDriverOut('R_G3_2', '4.7', 'g3_2_drv', 'g3_2', -4800, -5500),
+        wire(-4800, -5700, -4800, -5900, sk3_2),
+        netLabel(-4800, -5900, sk3_2),
 
         ...qsymBv(
           'B_G4_2',
           'V=VGS_DRV*0.5*(1+tanh(25*(-sin(2*PI*(time/TSW-0.25)-PI*V(d_cmd_dc)-PI*TDEAD/TSW)-sin(PI*TDEAD/TSW))))',
-          -400,
+          400,
           -5500,
           false
         ),
-        ...qsymGateDriverOut('R_G4_2', '4.7', 'g4_2_drv', 'g4_2', -400, -5500),
-        wire(-400, -5700, -400, -5900, sk4_2),
-        netLabel(-400, -5900, sk4_2),
-        ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -6800, '_2', secHasKelvin)
+        ...qsymGateDriverOut('R_G4_2', '4.7', 'g4_2_drv', 'g4_2', 400, -5500),
+        wire(400, -5700, 400, -5900, sk4_2),
+        netLabel(400, -5900, sk4_2),
+        ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -6800, '_2', secHasKelvin, srVgsDrv)
       );
     }
   }
@@ -2108,10 +2110,10 @@ function buildDcDcCblockQsch(
   }
 
   lines.push(
-    ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100, '', secHasKelvin),
+    ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100, '', secHasKelvin, res.secDevice.tech.includes('SiC') ? 15 : 10),
     ...(state.topology === 'psfb-2ph'
       ? [
-          ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -5400, '_2', secHasKelvin),
+          ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -5400, '_2', secHasKelvin, res.secDevice.tech.includes('SiC') ? 15 : 10),
           ...qsymBv('B_G1_2', 'V=V(pwm_a_hi)', 1200, -5400),
           ...qsymGateDriverOut('R_G1_2', '4.7', 'g1_2_drv', 'g1_2', 1200, -5400),
           wire(1200, -5600, 1200, -5800, useKelvinPri ? 'sk1_2' : 'sw_a_2'),
