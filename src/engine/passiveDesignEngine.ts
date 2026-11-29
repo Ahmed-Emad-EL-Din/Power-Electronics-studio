@@ -2646,3 +2646,270 @@ export function expandHybridCapBankForSpice(
 
   return units;
 }
+
+export interface EffectiveDcDcSpicePassives {
+  Llk_uH: number;
+  Llk_esr_mOhm: number;
+  Lo_uH: number;
+  Lo_esr_mOhm: number;
+  Cr_nF: number;
+  Cblk_uF: number;
+  Cblk_esr_mOhm: number;
+  cinUnits: SpiceCapUnitDescriptor[];
+  coutUnits: SpiceCapUnitDescriptor[];
+}
+
+export interface EffectiveAcDcSpicePassives {
+  Lpfc_uH: number;
+  Lpfc_esr_mOhm: number;
+  Ldm_uH: number;
+  Ldm_esr_mOhm: number;
+  Lcm_mH: number;
+  Cx_uF: number;
+  Cy_nF: number;
+  cdcUnits: SpiceCapUnitDescriptor[];
+}
+
+function resolveInductorFromConfig(
+  req: CircuitInductorRequirement,
+  cfg?: PerInductorConfig
+): { L_uH: number; R_mOhm: number } | null {
+  if (!cfg) return null;
+  if (cfg.buildMode === 'ready') {
+    const ranked = rankReadyCotsInductors(
+      req,
+      cfg.locks?.targetL_uH ? cfg.overrides?.targetL_uH : undefined
+    );
+    const chosen = cfg.equippedCotsKey
+      ? ranked.find((c) => `${c.part.id}|${c.seriesCount}x${c.parallelCount}` === cfg.equippedCotsKey) || ranked[0]
+      : ranked[0];
+    if (chosen) {
+      return { L_uH: chosen.eff_L_uH, R_mOhm: Math.max(0.5, chosen.eff_DCR_mOhm) };
+    }
+  }
+  const hasOverride =
+    cfg.overrides &&
+    Object.values(cfg.overrides).some((v) => v !== undefined);
+  if (!hasOverride) return null;
+  const sol = solveCustomInductorDesign(req, cfg.overrides, cfg.locks);
+  return {
+    L_uH: Math.max(0.2, cfg.overrides.targetL_uH ?? sol.L_at_Idc_uH),
+    R_mOhm: Math.max(0.5, sol.R_ac_mOhm),
+  };
+}
+
+export function resolveEffectiveDcDcPassives(
+  state: DcDcDesignState,
+  res: DcDcResults,
+  inductorConfigs?: Record<string, PerInductorConfig>,
+  capacitorConfigs?: Record<string, PerCapConfig>
+): EffectiveDcDcSpicePassives {
+  const fBlockTarget_Hz = Math.max(5e3, state.fsw_kHz * 1e3 * 0.14);
+  const cBlockMin_uF =
+    1e6 / (Math.pow(2 * Math.PI * fBlockTarget_Hz, 2) * Math.max(1e-6, state.Llk_uH * 1e-6));
+  const defaultCblk_uF = Math.max(4.7, Math.ceil(cBlockMin_uF / 5) * 5);
+
+  let Llk_uH = state.Llk_uH;
+  let Llk_esr_mOhm = Math.max(2, Math.min(25, res.Rpri_ac_mOhm * 0.35));
+  let Lo_uH = state.Lo_uH;
+  let Lo_esr_mOhm = 1.5;
+  let Cr_nF = state.Cr_nF;
+  let Cblk_uF = defaultCblk_uF;
+  let Cblk_esr_mOhm = 3.0;
+
+  const hasIndCfg = inductorConfigs && Object.keys(inductorConfigs).length > 0;
+  const hasCapCfg = capacitorConfigs && Object.keys(capacitorConfigs).length > 0;
+  const dummyAcdcState = state as unknown as AcDcDesignState;
+  const dummyAcdcRes = res as unknown as AcDcResults;
+
+  if (hasIndCfg) {
+    const indReqs = extractCircuitInductors('dcdc', state, res, dummyAcdcState, dummyAcdcRes);
+    const outReq = indReqs.find((r) => r.id === 'dcdc-out-choke');
+    if (outReq && inductorConfigs?.['dcdc-out-choke']) {
+      const resolved = resolveInductorFromConfig(outReq, inductorConfigs['dcdc-out-choke']);
+      if (resolved) {
+        Lo_uH = resolved.L_uH;
+        Lo_esr_mOhm = resolved.R_mOhm;
+      }
+    }
+    const shimReq = indReqs.find((r) => r.id === 'dcdc-res-shim');
+    if (shimReq && inductorConfigs?.['dcdc-res-shim']) {
+      const resolved = resolveInductorFromConfig(shimReq, inductorConfigs['dcdc-res-shim']);
+      if (resolved) {
+        Llk_uH = resolved.L_uH;
+        Llk_esr_mOhm = resolved.R_mOhm;
+      }
+    }
+  }
+
+  let customCoutUnits: SpiceCapUnitDescriptor[] | null = null;
+  if (hasCapCfg) {
+    const capReqs = extractCircuitCapacitors('dcdc', state, res, dummyAcdcState, dummyAcdcRes);
+    const resReq = capReqs.find((r) => r.id === 'dcdc-res-cap');
+    const resCfg = capacitorConfigs?.['dcdc-res-cap'];
+    if (resReq && resCfg && Object.values(resCfg.overrides || {}).some((v) => v !== undefined)) {
+      const sol = solveCapacitorBank(resReq, resCfg.overrides, resCfg.locks);
+      if (res.isLLC) {
+        Cr_nF = Math.max(1, sol.bank_C_uF * 1000);
+      } else {
+        Cblk_uF = Math.max(1, sol.bank_C_uF);
+        Cblk_esr_mOhm = Math.max(0.5, sol.bank_ESR_mOhm);
+      }
+    }
+    const outCapReq = capReqs.find((r) => r.id === 'dcdc-out-cap');
+    const outCapCfg = capacitorConfigs?.['dcdc-out-cap'];
+    if (
+      !state.coutBank &&
+      outCapReq &&
+      outCapCfg &&
+      Object.values(outCapCfg.overrides || {}).some((v) => v !== undefined)
+    ) {
+      const sol = solveCapacitorBank(outCapReq, outCapCfg.overrides, outCapCfg.locks);
+      customCoutUnits = [
+        {
+          refDes: 'C_OUT_CFG1',
+          branchId: 'custom-cout',
+          label: `${sol.totalUnits}x ${sol.unitPart.mpn}`,
+          technology:
+            sol.unitPart.dielectric === 'mlcc-x7r'
+              ? 'mlcc'
+              : sol.unitPart.dielectric === 'polymer-hybrid'
+              ? 'polymer'
+              : sol.unitPart.dielectric.startsWith('mkp')
+              ? 'film'
+              : 'electrolytic',
+          qtyRepresented: sol.totalUnits,
+          cap_uF: Number(sol.bank_C_uF.toFixed(4)),
+          esr_mOhm: Number(Math.max(0.2, sol.bank_ESR_mOhm).toFixed(3)),
+          esl_nH: Number(Math.max(0.2, sol.bank_ESL_nH).toFixed(2)),
+          vRated_V: sol.bank_V_rated_V,
+        },
+      ];
+    }
+  }
+
+  const cinBank = getDefaultHybridCapBank('dcdc-cin', state);
+  let cinUnits = expandHybridCapBankForSpice(cinBank, 'C_IN', state.Vin_max_V, 4);
+  if (cinUnits.length > 4) {
+    cinUnits = expandHybridCapBankForSpice(cinBank, 'C_IN', state.Vin_max_V, 2);
+  }
+  const coutBank = getDefaultHybridCapBank('dcdc-cout', state);
+  const coutUnits =
+    customCoutUnits ?? expandHybridCapBankForSpice(coutBank, 'C_OUT', state.Vout_V * 1.05, 4);
+
+  return {
+    Llk_uH,
+    Llk_esr_mOhm,
+    Lo_uH,
+    Lo_esr_mOhm,
+    Cr_nF,
+    Cblk_uF,
+    Cblk_esr_mOhm,
+    cinUnits,
+    coutUnits,
+  };
+}
+
+export function resolveEffectiveAcDcPassives(
+  state: AcDcDesignState,
+  res: AcDcResults,
+  inductorConfigs?: Record<string, PerInductorConfig>,
+  capacitorConfigs?: Record<string, PerCapConfig>
+): EffectiveAcDcSpicePassives {
+  let Lpfc_uH = state.Lpfc_uH;
+  let Lpfc_esr_mOhm = Math.max(1, state.RL_mOhm);
+  let Ldm_uH = res.Ldm_uH;
+  let Ldm_esr_mOhm = 5;
+  let Lcm_mH = res.Lcm_mH;
+  let Cx_uF = res.Cx_each_uF;
+  let Cy_nF = state.Cy_nF ?? res.Cy_each_nF;
+
+  const hasIndCfg = inductorConfigs && Object.keys(inductorConfigs).length > 0;
+  const hasCapCfg = capacitorConfigs && Object.keys(capacitorConfigs).length > 0;
+  const dummyDcdcState = state as unknown as DcDcDesignState;
+  const dummyDcdcRes = res as unknown as DcDcResults;
+
+  if (hasIndCfg) {
+    const indReqs = extractCircuitInductors('acdc', dummyDcdcState, dummyDcdcRes, state, res);
+    const pfcReq = indReqs.find((r) => r.id === 'pfc-boost');
+    const pfcCfg = inductorConfigs?.['pfc-boost'] ?? inductorConfigs?.['ac-pfc-ind'];
+    if (pfcReq && pfcCfg) {
+      const resolved = resolveInductorFromConfig(pfcReq, pfcCfg);
+      if (resolved) {
+        Lpfc_uH = resolved.L_uH;
+        Lpfc_esr_mOhm = resolved.R_mOhm;
+      }
+    }
+    const dmReq = indReqs.find((r) => r.id === 'ac-dm-emi');
+    if (dmReq && inductorConfigs?.['ac-dm-emi']) {
+      const resolved = resolveInductorFromConfig(dmReq, inductorConfigs['ac-dm-emi']);
+      if (resolved) {
+        Ldm_uH = resolved.L_uH;
+        Ldm_esr_mOhm = resolved.R_mOhm;
+      }
+    }
+    const cmReq = indReqs.find((r) => r.id === 'ac-cm-emi');
+    if (cmReq && inductorConfigs?.['ac-cm-emi']) {
+      const resolved = resolveInductorFromConfig(cmReq, inductorConfigs['ac-cm-emi']);
+      if (resolved) {
+        Lcm_mH = resolved.L_uH * 1e-3;
+      }
+    }
+  }
+
+  let customCdcUnits: SpiceCapUnitDescriptor[] | null = null;
+  if (hasCapCfg) {
+    const capReqs = extractCircuitCapacitors('acdc', dummyDcdcState, dummyDcdcRes, state, res);
+    const x2Req = capReqs.find((r) => r.id === 'acdc-x2');
+    const x2Cfg = capacitorConfigs?.['acdc-x2'];
+    if (x2Req && x2Cfg && Object.values(x2Cfg.overrides || {}).some((v) => v !== undefined)) {
+      const sol = solveCapacitorBank(x2Req, x2Cfg.overrides, x2Cfg.locks);
+      Cx_uF = Math.max(0.1, sol.bank_C_uF);
+    }
+    const y2Req = capReqs.find((r) => r.id === 'acdc-y2');
+    const y2Cfg = capacitorConfigs?.['acdc-y2'];
+    if (y2Req && y2Cfg && Object.values(y2Cfg.overrides || {}).some((v) => v !== undefined)) {
+      const sol = solveCapacitorBank(y2Req, y2Cfg.overrides, y2Cfg.locks);
+      Cy_nF = Math.max(0.22, sol.bank_C_uF * 1000);
+    }
+    const cdcReq = capReqs.find((r) => r.id === 'acdc-dc-link');
+    const cdcCfg = capacitorConfigs?.['acdc-dc-link'];
+    if (
+      !state.cdcBank &&
+      cdcReq &&
+      cdcCfg &&
+      Object.values(cdcCfg.overrides || {}).some((v) => v !== undefined)
+    ) {
+      const sol = solveCapacitorBank(cdcReq, cdcCfg.overrides, cdcCfg.locks);
+      customCdcUnits = [
+        {
+          refDes: 'C_DC_CFG1',
+          branchId: 'custom-cdc',
+          label: `${sol.totalUnits}x ${sol.unitPart.mpn}`,
+          technology: sol.unitPart.dielectric.startsWith('mkp') ? 'film' : 'electrolytic',
+          qtyRepresented: sol.totalUnits,
+          cap_uF: Number(sol.bank_C_uF.toFixed(4)),
+          esr_mOhm: Number(Math.max(0.2, sol.bank_ESR_mOhm).toFixed(3)),
+          esl_nH: Number(Math.max(0.2, sol.bank_ESL_nH).toFixed(2)),
+          vRated_V: sol.bank_V_rated_V,
+        },
+      ];
+    }
+  }
+
+  const cdcBank = getDefaultHybridCapBank('acdc-cdc', undefined, state);
+  const cdcUnits =
+    customCdcUnits ?? expandHybridCapBankForSpice(cdcBank, 'C_DC', state.Vdc_bus_V * 1.04, 4);
+
+  return {
+    Lpfc_uH,
+    Lpfc_esr_mOhm,
+    Ldm_uH,
+    Ldm_esr_mOhm,
+    Lcm_mH,
+    Cx_uF,
+    Cy_nF,
+    cdcUnits,
+  };
+}
+

@@ -1,11 +1,17 @@
 import { AcDcDesignState, DcDcDesignState } from '../data/databases';
 import { AcDcResults } from './acdcEngine';
 import { DcDcResults } from './dcdcEngine';
-import { expandHybridCapBankForSpice, getDefaultHybridCapBank } from './passiveDesignEngine';
+import {
+  PerCapConfig,
+  PerInductorConfig,
+  resolveEffectiveAcDcPassives,
+  resolveEffectiveDcDcPassives,
+} from './passiveDesignEngine';
 import {
   generateManufacturerMosfetSubckt,
   generateManufacturerRectifierSubckt,
   generatePfcBoostDiodeSubckt,
+  generatePfcLfSyncMosfetSubckt,
 } from './spiceModelLibrary';
 export {
   generateAcDcLtspiceAsc,
@@ -17,7 +23,7 @@ export {
   generateCombinedSystemQspiceBundle,
   generateDcDcQspiceBundle,
 } from './qspiceExporter';
-export type { QspiceSimulationBundle } from './qspiceExporter';
+export type { QspiceDesignOverrides, QspiceSimulationBundle } from './qspiceExporter';
 export {
   findPlecsBlockOverlaps,
   generateAcDcPlecsBundle,
@@ -29,6 +35,11 @@ export {
 } from './plecsExporter';
 export type { PlecsBundle } from './plecsExporter';
 
+export interface SpiceExportOverrides {
+  inductorConfigs?: Record<string, PerInductorConfig>;
+  capacitorConfigs?: Record<string, PerCapConfig>;
+}
+
 /**
  * Generates an LTspice / QSPICE compatible .cir switching SPICE netlist
  * for the active Isolated DC-DC stage (PSFB or LLC) with exact manufacturer
@@ -37,8 +48,15 @@ export type { PlecsBundle } from './plecsExporter';
 export function generateDcDcSpiceNetlist(
   state: DcDcDesignState,
   res: DcDcResults,
-  simStopTime_us?: number
+  simStopTime_us?: number,
+  overrides?: SpiceExportOverrides
 ): string {
+  const passives = resolveEffectiveDcDcPassives(
+    state,
+    res,
+    overrides?.inductorConfigs,
+    overrides?.capacitorConfigs
+  );
   const fswHz = state.fsw_kHz * 1e3;
   const Tsw = 1 / fswHz;
   const Thalf = Tsw / 2;
@@ -48,6 +66,7 @@ export function generateDcDcSpiceNetlist(
     ? 1.0
     : Math.max(0.15, Math.min(0.95, res.D_applied_nom + (tDead_ns * 1e-9) / Thalf));
   const phaseShift_ns = Math.round(deff * Thalf * 1e9);
+  const vgsDrv = Math.max(5, Math.min(20, state.Vgs_drive_V || 12));
 
   const priModel = generateManufacturerMosfetSubckt(res.priDevice, state.nParallelPri);
   const secModel = generateManufacturerRectifierSubckt(
@@ -66,21 +85,22 @@ export function generateDcDcSpiceNetlist(
       : Math.round(Math.max(500, (1e6 / fswHz) * 60));
   const Tsw_ns = Math.round(Tsw * 1e9);
 
-  const cinBank = getDefaultHybridCapBank('dcdc-cin', state);
-  const coutBank = getDefaultHybridCapBank('dcdc-cout', state);
-  const cinUnits = expandHybridCapBankForSpice(cinBank, 'C_IN', state.Vin_max_V, 4);
-  const coutUnits = expandHybridCapBankForSpice(coutBank, 'C_OUT', state.Vout_V * 1.05, 4);
+  const { cinUnits, coutUnits } = passives;
+  const llkRser = Math.max(0.001, passives.Llk_esr_mOhm * 1e-3).toFixed(4);
+  const loRser = Math.max(0.0005, passives.Lo_esr_mOhm * 1e-3).toFixed(4);
+  const rIsnsOhm = Math.max(0.0005, state.Rsense_mOhm * 1e-3).toFixed(4);
 
   const header = [
     `* ============================================================================`,
     `* VoltCraft Power Electronics Studio -- SPICE Netlist (${state.topology.toUpperCase()})`,
     `* Preset: ${state.presetName}`,
+    `* Topology: ${state.topology} | Sec: ${state.txType} | Rect: ${state.rectMode} | Clamp: ${state.clampVariant} | Ctrl: ${state.controlType}`,
     `* Vin=${state.Vin_nom_V}V (min=${state.Vin_min_V}V, max=${state.Vin_max_V}V) -> Vout=${state.Vout_V}V @ ${state.Pout_W}W`,
     `* Core: ${res.core.name} (${res.material.name}), Np=${res.Np_actual}, Ns=${res.Ns_actual}, n=${n.toFixed(3)}`,
-    `* Primary FET: ${priModel.manufacturer} ${res.priDevice.id} x${state.nParallelPri} (.SUBCKT ${priModel.subcktName})`,
+    `* Primary FET: ${priModel.manufacturer} ${res.priDevice.id} x${state.nParallelPri} (Vgs=${vgsDrv}V, .SUBCKT ${priModel.subcktName})`,
     `* Secondary: ${secModel.manufacturer} ${res.secDevice.id} x${state.nParallelSec} (.SUBCKT ${secModel.subcktName})`,
     `* ============================================================================`,
-    `.param FSW=${fswHz} TSW={1/FSW} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V}`,
+    `.param FSW=${fswHz} TSW={1/FSW} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} VGS_DRV=${vgsDrv}`,
     ``,
     `* Input Source & Hybrid Multi-Branch Decoupling Bank (Cin)`,
     `V_IN vin_pos 0 DC {VIN}`,
@@ -110,37 +130,56 @@ export function generateDcDcSpiceNetlist(
   }
 
   header.push(
-    `* Isolated Gate PWM Generators (source-referenced for high-side Q1 & Q3)`,
-    `V_G1 g_q1 sw_a PULSE(0 12 0 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-    `V_G2 g_q2 0 PULSE(0 12 ${Math.round(Thalf * 1e9)}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`
+    `* Isolated Gate PWM Generators (Vgs=${vgsDrv}V, source-referenced for high-side Q1 & Q3)`,
+    `V_G1 g_q1 sw_a PULSE(0 {VGS_DRV} 0 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+    `V_G2 g_q2 0 PULSE(0 {VGS_DRV} ${Math.round(Thalf * 1e9)}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`
   );
 
   if (state.topology !== 'llc-hb') {
     const tShiftA = res.isLLC ? Math.round(Thalf * 1e9) : phaseShift_ns;
     const tShiftB = res.isLLC ? 0 : Math.round(phaseShift_ns + Thalf * 1e9);
     header.push(
-      `V_G3 g_q3 sw_b PULSE(0 12 ${tShiftA}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-      `V_G4 g_q4 0 PULSE(0 12 ${tShiftB}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`
+      `V_G3 g_q3 sw_b PULSE(0 {VGS_DRV} ${tShiftA}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+      `V_G4 g_q4 0 PULSE(0 {VGS_DRV} ${tShiftB}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`
     );
   }
 
   header.push(
     ``,
     `* Resonant / Leakage Tank & Transformer (Np=${res.Np_actual} : Ns=${res.Ns_actual})`,
-    `L_LK sw_a pri_lk ${state.Llk_uH.toFixed(2)}u Rser=4m`
+    `L_LK sw_a pri_lk ${passives.Llk_uH.toFixed(2)}u Rser=${llkRser}`
   );
 
   if (res.isLLC) {
-    header.push(`C_RES pri_lk pri_hot ${state.Cr_nF.toFixed(1)}n`);
+    header.push(`C_RES pri_lk pri_hot ${passives.Cr_nF.toFixed(1)}n`);
   } else {
-    header.push(`C_BLK pri_lk pri_hot 4.7u`);
+    header.push(
+      `C_BLK pri_lk pri_hot ${passives.Cblk_uF.toFixed(2)}u Rser=${passives.Cblk_esr_mOhm.toFixed(1)}m`
+    );
+  }
+
+  // Primary Clamp Variant
+  if (state.clampVariant === 'pri-diode-clamp') {
+    header.push(
+      `* Primary Diode Clamp (${state.clampVariant})`,
+      `D_CLMP1 pri_lk vin_pos D_CLMP_MODEL`,
+      `D_CLMP2 0 pri_lk D_CLMP_MODEL`,
+      `.MODEL D_CLMP_MODEL D(Is=1e-10 N=1.2 Rs=0.05 Cjo=80p tt=15n BV=1200)`
+    );
+  } else if (state.clampVariant === 'active-clamp' && !res.isLLC) {
+    header.push(
+      `* Active Clamp Network (${state.clampVariant}, C_clamp=${Math.max(10, Math.round(res.Cclamp_nF))}nF)`,
+      `C_CLAMP pri_lk clmp_mid ${Math.max(10, Math.round(res.Cclamp_nF))}n Rser=5m`,
+      `XQ_CLAMP vin_pos g_q2 clmp_mid ${priModel.subcktName}`
+    );
   }
 
   const rSnubStr = Math.max(2, res.Rsnub_Ohm).toFixed(1);
   const cSnubStr = `${Math.max(220, Math.round(res.Csnub_pF))}p`;
   if (state.txType === 'center-tapped') {
     header.push(
-      `L_PRI pri_hot sw_b ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, res.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `L_PRI pri_hot isns_node ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, res.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `R_ISNS isns_node sw_b ${rIsnsOhm}`,
       `L_SEC1 sec_p sec_ct ${Lsec_uH.toFixed(3)}u`,
       `L_SEC2 sec_ct sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 L_SEC2 0.9995`,
@@ -150,11 +189,12 @@ export function generateDcDcSpiceNetlist(
       `XD_SR2 0 sec_n ${secModel.subcktName}`,
       `R_SNUB sec_ct snub_mid ${rSnubStr}`,
       `C_SNUB snub_mid 0 ${cSnubStr}`,
-      `L_OUT sec_ct v_out ${state.Lo_uH.toFixed(2)}u Rser=1.5m`
+      `L_OUT sec_ct v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   } else if (state.txType === 'current-doubler') {
     header.push(
-      `L_PRI pri_hot sw_b ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, res.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `L_PRI pri_hot isns_node ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, res.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `R_ISNS isns_node sw_b ${rIsnsOhm}`,
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
       ``,
@@ -165,12 +205,13 @@ export function generateDcDcSpiceNetlist(
       `C_SNUB1 snub_p 0 ${cSnubStr}`,
       `R_SNUB2 sec_n snub_n ${rSnubStr}`,
       `C_SNUB2 snub_n 0 ${cSnubStr}`,
-      `L_OUT1 sec_p v_out ${state.Lo_uH.toFixed(2)}u Rser=1.5m`,
-      `L_OUT2 sec_n v_out ${state.Lo_uH.toFixed(2)}u Rser=1.5m`
+      `L_OUT1 sec_p v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
+      `L_OUT2 sec_n v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   } else {
     header.push(
-      `L_PRI pri_hot sw_b ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, res.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `L_PRI pri_hot isns_node ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, res.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `R_ISNS isns_node sw_b ${rIsnsOhm}`,
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
       ``,
@@ -181,7 +222,55 @@ export function generateDcDcSpiceNetlist(
       `XD_SR4 0 sec_n ${secModel.subcktName}`,
       `R_SNUB v_rect snub_mid ${rSnubStr}`,
       `C_SNUB snub_mid 0 ${cSnubStr}`,
-      `L_OUT v_rect v_out ${state.Lo_uH.toFixed(2)}u Rser=1.5m`
+      `L_OUT v_rect v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
+    );
+  }
+
+  // 2-Phase Interleaved PSFB (Phase 2 at 90-deg interleave)
+  if (state.topology === 'psfb-2ph') {
+    const t90_ns = Math.round(Tsw_ns * 0.25);
+    const t90B_ns = Math.round(Tsw_ns * 0.75);
+    header.push(
+      ``,
+      `* Phase 2 Interleaved PSFB Stage (90-deg Carrier Interleave)`,
+      `XQ1_2 vin_pos g_q1_2 sw_a2 ${priModel.subcktName}`,
+      `XQ2_2 sw_a2 g_q2_2 0 ${priModel.subcktName}`,
+      `XQ3_2 vin_pos g_q3_2 sw_b2 ${priModel.subcktName}`,
+      `XQ4_2 sw_b2 g_q4_2 0 ${priModel.subcktName}`,
+      `V_G1_2 g_q1_2 sw_a2 PULSE(0 {VGS_DRV} ${t90_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+      `V_G2_2 g_q2_2 0 PULSE(0 {VGS_DRV} ${t90B_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+      `V_G3_2 g_q3_2 sw_b2 PULSE(0 {VGS_DRV} ${t90_ns + phaseShift_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+      `V_G4_2 g_q4_2 0 PULSE(0 {VGS_DRV} ${t90B_ns + phaseShift_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+      `L_LK_2 sw_a2 pri_lk2 ${passives.Llk_uH.toFixed(2)}u Rser=${llkRser}`,
+      `C_BLK_2 pri_lk2 pri_hot2 ${passives.Cblk_uF.toFixed(2)}u Rser=${passives.Cblk_esr_mOhm.toFixed(1)}m`,
+      `L_PRI_2 pri_hot2 sw_b2 ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, res.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      ...(state.txType === 'center-tapped'
+        ? [
+            `L_SEC1_2 sec_p2 sec_ct2 ${Lsec_uH.toFixed(3)}u`,
+            `L_SEC2_2 sec_ct2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
+            `K_TX2 L_PRI_2 L_SEC1_2 L_SEC2_2 0.9995`,
+            `XD_SR1_2 0 sec_p2 ${secModel.subcktName}`,
+            `XD_SR2_2 0 sec_n2 ${secModel.subcktName}`,
+            `L_OUT_2 sec_ct2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
+          ]
+        : state.txType === 'current-doubler'
+        ? [
+            `L_SEC1_2 sec_p2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
+            `K_TX2 L_PRI_2 L_SEC1_2 0.9995`,
+            `XD_SR1_2 0 sec_p2 ${secModel.subcktName}`,
+            `XD_SR2_2 0 sec_n2 ${secModel.subcktName}`,
+            `L_OUT1_2 sec_p2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
+            `L_OUT2_2 sec_n2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
+          ]
+        : [
+            `L_SEC1_2 sec_p2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
+            `K_TX2 L_PRI_2 L_SEC1_2 0.9995`,
+            `XD_SR1_2 sec_p2 v_rect2 ${secModel.subcktName}`,
+            `XD_SR2_2 0 sec_p2 ${secModel.subcktName}`,
+            `XD_SR3_2 sec_n2 v_rect2 ${secModel.subcktName}`,
+            `XD_SR4_2 0 sec_n2 ${secModel.subcktName}`,
+            `L_OUT_2 v_rect2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
+          ])
     );
   }
 
@@ -193,7 +282,7 @@ export function generateDcDcSpiceNetlist(
     ),
     `R_LOAD v_out 0 ${Rload_Ohm.toFixed(3)}`,
     ``,
-    `* Error Amplifier & Type-II / Type-III Compensator Subcircuit (${state.controlType.toUpperCase()} -- ${res.type2Architecture === 'ota' ? `OTA gm=${res.ota_gm_mS.toFixed(2)}mS` : 'Op-Amp'})`,
+    `* Error Amplifier & ${res.isTwoZeroComp ? 'Type-III' : 'Type-II'} Compensator (${state.controlType.toUpperCase()} -- ${res.type2Architecture === 'ota' ? `OTA gm=${res.ota_gm_mS.toFixed(2)}mS` : 'Op-Amp'})`,
     ...(!res.isTwoZeroComp && res.type2Architecture === 'ota'
       ? [
           `R_FB_TOP v_out fb_node ${res.R1_ota_kOhm.toFixed(2)}k`,
@@ -211,6 +300,12 @@ export function generateDcDcSpiceNetlist(
           `R_COMP_2 fb_node comp_z ${res.R2_kOhm.toFixed(2)}k`,
           `C_COMP_1 comp_z comp_node ${res.C1_e24_nF.toFixed(2)}n`,
           `C_COMP_2 fb_node comp_node ${res.C2_e24_pF.toFixed(0)}p`,
+          ...(res.isTwoZeroComp
+            ? [
+                `R_LEAD v_out lead_mid ${res.R3_kOhm.toFixed(2)}k`,
+                `C_LEAD lead_mid fb_node ${res.C3_e24_nF.toFixed(2)}n`,
+              ]
+            : []),
           `B_ERR comp_node 0 V=limit(2.5+1e3*(V(ref_node)-V(fb_node)),0.2,4.8)`,
           `V_REF ref_node 0 DC ${(state.Vout_V * 0.5).toFixed(3)}`,
         ]),
@@ -241,8 +336,15 @@ export function generateDcDcSpiceNetlist(
 export function generateAcDcSpiceNetlist(
   state: AcDcDesignState,
   res: AcDcResults,
-  simStopTime_ms?: number
+  simStopTime_ms?: number,
+  overrides?: SpiceExportOverrides
 ): string {
+  const passives = resolveEffectiveAcDcPassives(
+    state,
+    res,
+    overrides?.inductorConfigs,
+    overrides?.capacitorConfigs
+  );
   const tStop_ms =
     typeof simStopTime_ms === 'number' && Number.isFinite(simStopTime_ms) && simStopTime_ms > 0
       ? Number(Math.max(1, simStopTime_ms).toFixed(2))
@@ -252,53 +354,113 @@ export function generateAcDcSpiceNetlist(
   const fswHz = state.fsw_kHz * 1e3;
   const swModel = generateManufacturerMosfetSubckt(res.sw, 1);
   const boostDiode = generatePfcBoostDiodeSubckt(state.Vdc_bus_V);
+  const lfSyncModel = generatePfcLfSyncMosfetSubckt(state.Vdc_bus_V);
+  const isTotem = state.topology === '2ph-interleaved-totem' || state.topology === '1ph-totem-pfc';
+  const isDualBoost = state.topology === 'dual-boost-bridgeless';
   const Rload_dc = (state.Vdc_bus_V * state.Vdc_bus_V) / Math.max(10, state.Pout_W);
   const nPh = res.nPhases;
+  const pfcRser = `${Math.max(1, passives.Lpfc_esr_mOhm).toFixed(1)}m`;
+  const dmRser = `${Math.max(1, passives.Ldm_esr_mOhm).toFixed(1)}m`;
+  const mpcFactor =
+    state.controlType === 'mpc' ? 1 + (state.mpcL_mismatch_pct || 0) * 0.01 : 1.0;
 
   const lines = [
     `* ============================================================================`,
     `* VoltCraft Power Electronics Studio -- AC-DC PFC SPICE Netlist`,
-    `* Topology: ${state.topology} | Preset: ${state.presetName}`,
+    `* Topology: ${state.topology} | Control: ${state.controlType.toUpperCase()} | Preset: ${state.presetName}`,
     `* Vac=${state.Vac_rms_V}Vrms @ ${state.f_line_Hz}Hz -> Vdc=${state.Vdc_bus_V}V @ ${state.Pout_W}W`,
     `* Fast Switch: ${swModel.manufacturer} ${res.sw.id} (.SUBCKT ${swModel.subcktName})`,
-    `* Boost Diode: ${boostDiode.manufacturer} ${boostDiode.mpn} | Lpfc=${state.Lpfc_uH}uH x${nPh} | Cdc=${state.Cdc_uF}uF`,
+    `* Boost/Sync : ${isTotem ? `${lfSyncModel.manufacturer} ${lfSyncModel.mpn} (LF Sync Leg, Zero Diode Bridge)` : `${boostDiode.manufacturer} ${boostDiode.mpn}`} | Lpfc=${passives.Lpfc_uH.toFixed(1)}uH x${nPh} | Cdc=${state.Cdc_uF}uF`,
     `* ============================================================================`,
-    `.param FSW=${fswHz} TSW={1/FSW} VAC_PK=${Vac_pk.toFixed(1)} FLINE=${state.f_line_Hz} VDC_REF=${state.Vdc_bus_V}`,
+    `.param FSW=${fswHz} TSW={1/FSW} VAC_PK=${Vac_pk.toFixed(1)} FLINE=${state.f_line_Hz} VDC_REF=${state.Vdc_bus_V} KP_V=${res.Kp_v.toFixed(5)} KP_I=${res.Kp_i.toFixed(5)}`,
     ``,
-    `* AC Mains & Differential EMI Input Filter`,
+    `* AC Mains & Differential/CM EMI Input Filter`,
     `V_AC ac_in ac_n SIN(0 {VAC_PK} {FLINE})`,
     `R_AC_GND ac_n 0 10Meg`,
-    `L_DM ac_in ac_dm ${res.Ldm_uH.toFixed(1)}u Rser=5m`,
-    `C_X ac_dm ac_n ${res.Cx_each_uF.toFixed(2)}u`,
+    `L_DM ac_in ac_dm ${passives.Ldm_uH.toFixed(1)}u Rser=${dmRser}`,
+    `C_X ac_dm ac_n ${passives.Cx_uF.toFixed(2)}u`,
+    `C_Y1 ac_dm 0 ${passives.Cy_nF.toFixed(2)}n`,
+    `C_Y2 ac_n 0 ${passives.Cy_nF.toFixed(2)}n`,
     `R_PRE ac_dm ac_bus ${state.prechargeR_Ohm ?? 22}`,
     ``,
-    `* Full-Wave Input Bridge Rectifier (Vishay GBJ2510)`,
-    `XD_R1 ac_bus v_rect GBJ2510_DIODE`,
-    `XD_R2 0 ac_bus GBJ2510_DIODE`,
-    `XD_R3 ac_n v_rect GBJ2510_DIODE`,
-    `XD_R4 0 ac_n GBJ2510_DIODE`,
-    ``,
-    `* Boost Inductor Stage (${nPh}-Phase, Manufacturer .SUBCKT ${swModel.subcktName} & ${boostDiode.subcktName})`,
-    `L_PFC1 v_rect sw1 ${state.Lpfc_uH.toFixed(1)}u Rser=8m`,
-    `XQ_PFC1 sw1 g_pfc1 0 ${swModel.subcktName}`,
-    `XD_B1 sw1 v_dc ${boostDiode.subcktName}`,
-    `B_DUTY d_cmd 0 V=limit(1-abs(V(v_rect))/max(50,V(v_dc))+0.02*(VDC_REF-V(v_dc)),0.05,0.92)`,
-    `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW} {0.02*TSW} 1n {TSW})`,
-    `B_PWM1 g_pfc1 0 V=if(V(d_cmd)>V(saw1),12,0)`,
   ];
 
-  if (nPh === 2) {
+  if (isTotem) {
     lines.push(
-      `L_PFC2 v_rect sw2 ${state.Lpfc_uH.toFixed(1)}u Rser=8m`,
+      `* Bridgeless Totem-Pole PFC Power Stage (Zero Input Diode Bridge!)`,
+      `* Low-Frequency Synchronous Return Leg (50/60 Hz Grid Unfolding: ${lfSyncModel.subcktName})`,
+      `XQ_S1 v_dc gs_neg ac_n ${lfSyncModel.subcktName}`,
+      `XQ_S2 ac_n gs_pos 0 ${lfSyncModel.subcktName}`,
+      `B_GSPOS gs_pos 0 V=12*0.5*(1+tanh(200*(V(ac_bus)-V(ac_n))))`,
+      `B_GSNEG gs_neg ac_n V=12*0.5*(1+tanh(200*(V(ac_n)-V(ac_bus))))`,
+      `B_VRECT v_rect 0 V=abs(V(ac_bus)-V(ac_n))`,
+      ``,
+      `* Fast Totem-Pole Half-Bridge Leg 1 (${swModel.subcktName})`,
+      `L_PFC1 ac_bus sw1 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
+      `XQ_H1 v_dc gpfc1_hi sw1 ${swModel.subcktName}`,
+      `XQ_L1 sw1 gpfc1_lo 0 ${swModel.subcktName}`,
+      `B_DUTY d_cmd 0 V=limit(1-V(v_rect)/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc))+KP_I*0.02*(${mpcFactor.toFixed(3)}*I(L_PFC1)),0.05,0.92)`,
+      `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW} {0.02*TSW} 1n {TSW})`,
+      `B_PWM1L gpfc1_lo 0 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw1),12,0),if(V(d_cmd)<=V(saw1),12,0))`,
+      `B_PWM1H gpfc1_hi sw1 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw1),12,0),if(V(d_cmd)>V(saw1),12,0))`
+    );
+    if (nPh === 2) {
+      lines.push(
+        `* Fast Totem-Pole Half-Bridge Leg 2 (180-deg Interleaved)`,
+        `L_PFC2 ac_bus sw2 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
+        `XQ_H2 v_dc gpfc2_hi sw2 ${swModel.subcktName}`,
+        `XQ_L2 sw2 gpfc2_lo 0 ${swModel.subcktName}`,
+        `V_SAW2 saw2 0 PULSE(0 1 {0.5*TSW} {0.98*TSW} {0.02*TSW} 1n {TSW})`,
+        `B_PWM2L gpfc2_lo 0 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw2),12,0),if(V(d_cmd)<=V(saw2),12,0))`,
+        `B_PWM2H gpfc2_hi sw2 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw2),12,0),if(V(d_cmd)>V(saw2),12,0))`
+      );
+    }
+  } else if (isDualBoost) {
+    lines.push(
+      `* Dual-Boost Semi-Bridgeless PFC Stage (No 4-Diode Input Bridge)`,
+      `XD_RET1 0 ac_bus GBJ2510_DIODE`,
+      `XD_RET2 0 ac_n GBJ2510_DIODE`,
+      `B_VRECT v_rect 0 V=abs(V(ac_bus)-V(ac_n))`,
+      `L_PFC1 ac_bus sw1 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
+      `XQ_PFC1 sw1 g_pfc1 0 ${swModel.subcktName}`,
+      `XD_B1 sw1 v_dc ${boostDiode.subcktName}`,
+      `L_PFC2 ac_n sw2 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
       `XQ_PFC2 sw2 g_pfc2 0 ${swModel.subcktName}`,
       `XD_B2 sw2 v_dc ${boostDiode.subcktName}`,
-      `V_SAW2 saw2 0 PULSE(0 1 {0.5*TSW} {0.98*TSW} {0.02*TSW} 1n {TSW})`,
-      `B_PWM2 g_pfc2 0 V=if(V(d_cmd)>V(saw2),12,0)`
+      `B_DUTY d_cmd 0 V=limit(1-V(v_rect)/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc)),0.05,0.92)`,
+      `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW} {0.02*TSW} 1n {TSW})`,
+      `B_PWM1 g_pfc1 0 V=if(V(ac_bus)>=V(ac_n) & V(d_cmd)>V(saw1),12,0)`,
+      `B_PWM2 g_pfc2 0 V=if(V(ac_n)>V(ac_bus) & V(d_cmd)>V(saw1),12,0)`
     );
+  } else {
+    lines.push(
+      `* Full-Wave Input Bridge Rectifier (Vishay GBJ2510)`,
+      `XD_R1 ac_bus v_rect GBJ2510_DIODE`,
+      `XD_R2 0 ac_bus GBJ2510_DIODE`,
+      `XD_R3 ac_n v_rect GBJ2510_DIODE`,
+      `XD_R4 0 ac_n GBJ2510_DIODE`,
+      ``,
+      `* Boost Inductor Stage (${nPh}-Phase, Manufacturer .SUBCKT ${swModel.subcktName} & ${boostDiode.subcktName})`,
+      `L_PFC1 v_rect sw1 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
+      `XQ_PFC1 sw1 g_pfc1 0 ${swModel.subcktName}`,
+      `XD_B1 sw1 v_dc ${boostDiode.subcktName}`,
+      `B_DUTY d_cmd 0 V=limit(1-abs(V(v_rect))/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc)),0.05,0.92)`,
+      `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW} {0.02*TSW} 1n {TSW})`,
+      `B_PWM1 g_pfc1 0 V=if(V(d_cmd)>V(saw1),12,0)`
+    );
+
+    if (nPh === 2) {
+      lines.push(
+        `L_PFC2 v_rect sw2 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
+        `XQ_PFC2 sw2 g_pfc2 0 ${swModel.subcktName}`,
+        `XD_B2 sw2 v_dc ${boostDiode.subcktName}`,
+        `V_SAW2 saw2 0 PULSE(0 1 {0.5*TSW} {0.98*TSW} {0.02*TSW} 1n {TSW})`,
+        `B_PWM2 g_pfc2 0 V=if(V(d_cmd)>V(saw2),12,0)`
+      );
+    }
   }
 
-  const cdcBank = getDefaultHybridCapBank('acdc-cdc', undefined, state);
-  const cdcUnits = expandHybridCapBankForSpice(cdcBank, 'C_DC', state.Vdc_bus_V * 1.04, 4);
+  const { cdcUnits } = passives;
 
   lines.push(
     ``,
@@ -310,7 +472,7 @@ export function generateAcDcSpiceNetlist(
     ``,
     `* Manufacturer Semiconductor .SUBCKT Models`,
     swModel.spiceText,
-    boostDiode.spiceText,
+    isTotem ? lfSyncModel.spiceText : boostDiode.spiceText,
     ``,
     `.ic V(v_dc)=${state.Vdc_bus_V.toFixed(1)}`,
     `.options reltol=1m`,
@@ -333,8 +495,22 @@ export function generateCombinedSystemSpiceNetlist(
   dcdcState: DcDcDesignState,
   dcdcRes: DcDcResults,
   sharedMcu = true,
-  simStopTime_ms?: number
+  simStopTime_ms?: number,
+  overrides?: SpiceExportOverrides
 ): string {
+  const acPassives = resolveEffectiveAcDcPassives(
+    acdcState,
+    acdcRes,
+    overrides?.inductorConfigs,
+    overrides?.capacitorConfigs
+  );
+  const dcPassives = resolveEffectiveDcDcPassives(
+    dcdcState,
+    dcdcRes,
+    overrides?.inductorConfigs,
+    overrides?.capacitorConfigs
+  );
+
   const tStop_ms =
     typeof simStopTime_ms === 'number' && Number.isFinite(simStopTime_ms) && simStopTime_ms > 0
       ? Number(Math.max(1, simStopTime_ms).toFixed(2))
@@ -352,9 +528,15 @@ export function generateCombinedSystemSpiceNetlist(
     : Math.max(0.15, Math.min(0.95, dcdcRes.D_applied_nom + (tDead_ns * 1e-9) / ThalfDc));
   const phaseShift_ns = Math.round(deff * ThalfDc * 1e9);
   const TswDc_ns = Math.round(TswDc * 1e9);
+  const vgsDc = Math.max(5, Math.min(20, dcdcState.Vgs_drive_V || 12));
 
   const swModel = generateManufacturerMosfetSubckt(acdcRes.sw, 1);
   const boostDiode = generatePfcBoostDiodeSubckt(acdcState.Vdc_bus_V);
+  const lfSyncModel = generatePfcLfSyncMosfetSubckt(acdcState.Vdc_bus_V);
+  const isTotem =
+    acdcState.topology === '2ph-interleaved-totem' || acdcState.topology === '1ph-totem-pfc';
+  const isDualBoost = acdcState.topology === 'dual-boost-bridgeless';
+
   const priModel = generateManufacturerMosfetSubckt(dcdcRes.priDevice, dcdcState.nParallelPri);
   const secModel = generateManufacturerRectifierSubckt(
     dcdcRes.secDevice,
@@ -368,48 +550,97 @@ export function generateCombinedSystemSpiceNetlist(
   const Rload_Ohm = (dcdcState.Vout_V * dcdcState.Vout_V) / Math.max(1, dcdcState.Pout_W);
   const nPh = acdcRes.nPhases;
 
-  const cdcBank = getDefaultHybridCapBank('acdc-cdc', undefined, acdcState);
-  const cdcUnits = expandHybridCapBankForSpice(cdcBank, 'C_DC', acdcState.Vdc_bus_V * 1.04, 4);
-  const coutBank = getDefaultHybridCapBank('dcdc-cout', dcdcState);
-  const coutUnits = expandHybridCapBankForSpice(coutBank, 'C_OUT', dcdcState.Vout_V * 1.05, 4);
+  const pfcRser = `${Math.max(1, acPassives.Lpfc_esr_mOhm).toFixed(1)}m`;
+  const dmRser = `${Math.max(1, acPassives.Ldm_esr_mOhm).toFixed(1)}m`;
+  const llkRser = Math.max(0.001, dcPassives.Llk_esr_mOhm * 1e-3).toFixed(4);
+  const loRser = Math.max(0.0005, dcPassives.Lo_esr_mOhm * 1e-3).toFixed(4);
+  const rIsnsOhm = Math.max(0.0005, dcdcState.Rsense_mOhm * 1e-3).toFixed(4);
+
+  const { cdcUnits } = acPassives;
+  const { coutUnits } = dcPassives;
 
   const lines: string[] = [
     `* ============================================================================`,
     `* VoltCraft Power Electronics Studio -- COMBINED 2-STAGE SPICE Netlist`,
-    `* Stage 1 (PFC)  : ${acdcState.topology} (${acdcState.Vac_rms_V}Vrms -> ${acdcState.Vdc_bus_V}Vdc)`,
-    `* Stage 2 (DC-DC): ${dcdcState.topology.toUpperCase()} (${dcdcState.Vin_nom_V}Vdc -> ${dcdcState.Vout_V}Vdc @ ${dcdcState.Pout_W}W)`,
+    `* Stage 1 (PFC)  : ${acdcState.topology} (${acdcState.Vac_rms_V}Vrms -> ${acdcState.Vdc_bus_V}Vdc | ${acdcState.controlType.toUpperCase()})`,
+    `* Stage 2 (DC-DC): ${dcdcState.topology.toUpperCase()} (${dcdcState.Vin_nom_V}Vdc -> ${dcdcState.Vout_V}Vdc @ ${dcdcState.Pout_W}W | ${dcdcState.txType} | ${dcdcState.controlType.toUpperCase()})`,
     `* Control Arch   : ${sharedMcu ? 'Same Shared MCU (ePWM Sync + Direct Vdc_bus Feedforward)' : 'Separate MCUs (Isolated PG_OK + Fault_Trip Handshake)'}`,
     `* Connected Link : PFC C_DC Bus (v_dc) directly powers DC-DC Primary Bridge`,
     `* ============================================================================`,
-    `.param FSW_PFC=${fswPfcHz} TSW_PFC={1/FSW_PFC} VAC_PK=${Vac_pk.toFixed(1)} FLINE=${acdcState.f_line_Hz} VDC_REF=${acdcState.Vdc_bus_V}`,
-    `.param FSW_DC=${fswDcHz} TSW_DC={1/FSW_DC} VOUT_REF=${dcdcState.Vout_V}`,
+    `.param FSW_PFC=${fswPfcHz} TSW_PFC={1/FSW_PFC} VAC_PK=${Vac_pk.toFixed(1)} FLINE=${acdcState.f_line_Hz} VDC_REF=${acdcState.Vdc_bus_V} KP_V=${acdcRes.Kp_v.toFixed(5)}`,
+    `.param FSW_DC=${fswDcHz} TSW_DC={1/FSW_DC} VOUT_REF=${dcdcState.Vout_V} VGS_DC=${vgsDc}`,
     ``,
-    `* --- STAGE 1: AC MAINS, EMI FILTER, BRIDGE & ${nPh}-PHASE BOOST PFC ---`,
+    `* --- STAGE 1: AC MAINS, EMI FILTER & ${acdcState.topology.toUpperCase()} (${nPh}-PHASE) ---`,
     `V_AC ac_in ac_n SIN(0 {VAC_PK} {FLINE})`,
     `R_AC_GND ac_n 0 10Meg`,
-    `L_DM ac_in ac_dm ${acdcRes.Ldm_uH.toFixed(1)}u Rser=5m`,
-    `C_X ac_dm ac_n ${acdcRes.Cx_each_uF.toFixed(2)}u`,
+    `L_DM ac_in ac_dm ${acPassives.Ldm_uH.toFixed(1)}u Rser=${dmRser}`,
+    `C_X ac_dm ac_n ${acPassives.Cx_uF.toFixed(2)}u`,
     `R_PRE ac_dm ac_bus ${acdcState.prechargeR_Ohm ?? 22}`,
-    `XD_R1 ac_bus v_rect GBJ2510_DIODE`,
-    `XD_R2 0 ac_bus GBJ2510_DIODE`,
-    `XD_R3 ac_n v_rect GBJ2510_DIODE`,
-    `XD_R4 0 ac_n GBJ2510_DIODE`,
-    `L_PFC1 v_rect sw1 ${acdcState.Lpfc_uH.toFixed(1)}u Rser=8m`,
-    `XQ_PFC1 sw1 g_pfc1 0 ${swModel.subcktName}`,
-    `XD_B1 sw1 v_dc ${boostDiode.subcktName}`,
-    `B_DUTY d_cmd 0 V=limit(1-abs(V(v_rect))/max(50,V(v_dc))+0.02*(VDC_REF-V(v_dc)),0.05,0.92)`,
-    `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
-    `B_PWM1 g_pfc1 0 V=if(V(d_cmd)>V(saw1),12,0)`,
   ];
 
-  if (nPh === 2) {
+  if (isTotem) {
     lines.push(
-      `L_PFC2 v_rect sw2 ${acdcState.Lpfc_uH.toFixed(1)}u Rser=8m`,
+      `XQ_S1 v_dc gs_neg ac_n ${lfSyncModel.subcktName}`,
+      `XQ_S2 ac_n gs_pos 0 ${lfSyncModel.subcktName}`,
+      `B_GSPOS gs_pos 0 V=12*0.5*(1+tanh(200*(V(ac_bus)-V(ac_n))))`,
+      `B_GSNEG gs_neg ac_n V=12*0.5*(1+tanh(200*(V(ac_n)-V(ac_bus))))`,
+      `B_VRECT v_rect 0 V=abs(V(ac_bus)-V(ac_n))`,
+      `L_PFC1 ac_bus sw1 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
+      `XQ_H1 v_dc gpfc1_hi sw1 ${swModel.subcktName}`,
+      `XQ_L1 sw1 gpfc1_lo 0 ${swModel.subcktName}`,
+      `B_DUTY d_cmd 0 V=limit(1-V(v_rect)/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc)),0.05,0.92)`,
+      `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
+      `B_PWM1L gpfc1_lo 0 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw1),12,0),if(V(d_cmd)<=V(saw1),12,0))`,
+      `B_PWM1H gpfc1_hi sw1 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw1),12,0),if(V(d_cmd)>V(saw1),12,0))`
+    );
+    if (nPh === 2) {
+      lines.push(
+        `L_PFC2 ac_bus sw2 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
+        `XQ_H2 v_dc gpfc2_hi sw2 ${swModel.subcktName}`,
+        `XQ_L2 sw2 gpfc2_lo 0 ${swModel.subcktName}`,
+        `V_SAW2 saw2 0 PULSE(0 1 {0.5*TSW_PFC} {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
+        `B_PWM2L gpfc2_lo 0 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw2),12,0),if(V(d_cmd)<=V(saw2),12,0))`,
+        `B_PWM2H gpfc2_hi sw2 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw2),12,0),if(V(d_cmd)>V(saw2),12,0))`
+      );
+    }
+  } else if (isDualBoost) {
+    lines.push(
+      `XD_RET1 0 ac_bus GBJ2510_DIODE`,
+      `XD_RET2 0 ac_n GBJ2510_DIODE`,
+      `B_VRECT v_rect 0 V=abs(V(ac_bus)-V(ac_n))`,
+      `L_PFC1 ac_bus sw1 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
+      `XQ_PFC1 sw1 g_pfc1 0 ${swModel.subcktName}`,
+      `XD_B1 sw1 v_dc ${boostDiode.subcktName}`,
+      `L_PFC2 ac_n sw2 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
       `XQ_PFC2 sw2 g_pfc2 0 ${swModel.subcktName}`,
       `XD_B2 sw2 v_dc ${boostDiode.subcktName}`,
-      `V_SAW2 saw2 0 PULSE(0 1 {0.5*TSW_PFC} {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
-      `B_PWM2 g_pfc2 0 V=if(V(d_cmd)>V(saw2),12,0)`
+      `B_DUTY d_cmd 0 V=limit(1-V(v_rect)/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc)),0.05,0.92)`,
+      `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
+      `B_PWM1 g_pfc1 0 V=if(V(ac_bus)>=V(ac_n) & V(d_cmd)>V(saw1),12,0)`,
+      `B_PWM2 g_pfc2 0 V=if(V(ac_n)>V(ac_bus) & V(d_cmd)>V(saw1),12,0)`
     );
+  } else {
+    lines.push(
+      `XD_R1 ac_bus v_rect GBJ2510_DIODE`,
+      `XD_R2 0 ac_bus GBJ2510_DIODE`,
+      `XD_R3 ac_n v_rect GBJ2510_DIODE`,
+      `XD_R4 0 ac_n GBJ2510_DIODE`,
+      `L_PFC1 v_rect sw1 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
+      `XQ_PFC1 sw1 g_pfc1 0 ${swModel.subcktName}`,
+      `XD_B1 sw1 v_dc ${boostDiode.subcktName}`,
+      `B_DUTY d_cmd 0 V=limit(1-abs(V(v_rect))/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc)),0.05,0.92)`,
+      `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
+      `B_PWM1 g_pfc1 0 V=if(V(d_cmd)>V(saw1),12,0)`
+    );
+    if (nPh === 2) {
+      lines.push(
+        `L_PFC2 v_rect sw2 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
+        `XQ_PFC2 sw2 g_pfc2 0 ${swModel.subcktName}`,
+        `XD_B2 sw2 v_dc ${boostDiode.subcktName}`,
+        `V_SAW2 saw2 0 PULSE(0 1 {0.5*TSW_PFC} {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
+        `B_PWM2 g_pfc2 0 V=if(V(d_cmd)>V(saw2),12,0)`
+      );
+    }
   }
 
   lines.push(
@@ -418,6 +649,9 @@ export function generateCombinedSystemSpiceNetlist(
     ...cdcUnits.map(
       (u) => `${u.refDes} v_dc 0 ${u.cap_uF}u Rser=${u.esr_mOhm}m Lser=${u.esl_nH}n ; ${u.label}`
     ),
+    sharedMcu
+      ? `B_VDC_FF vdc_ff 0 V=limit(VDC_REF/max(120,V(v_dc)),0.75,1.35)`
+      : `B_PG_OK pg_ok 0 V=0.5*(1+tanh(20*(V(v_dc)-${acdcState.Vdc_min_hold_V})))`,
     ``,
     `* --- STAGE 2: ISOLATED DC-DC CONVERTER (FED FROM SHARED v_dc BUS) ---`,
     `XQ1 v_dc g_q1 sw_a ${priModel.subcktName}`,
@@ -434,46 +668,51 @@ export function generateCombinedSystemSpiceNetlist(
   }
 
   lines.push(
-    `V_G1 g_q1 sw_a PULSE(0 12 0 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`,
-    `V_G2 g_q2 0 PULSE(0 12 ${Math.round(ThalfDc * 1e9)}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`
+    `V_G1 g_q1 sw_a PULSE(0 {VGS_DC} 0 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`,
+    `V_G2 g_q2 0 PULSE(0 {VGS_DC} ${Math.round(ThalfDc * 1e9)}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`
   );
   if (dcdcState.topology !== 'llc-hb') {
     const tShiftA = dcdcRes.isLLC ? Math.round(ThalfDc * 1e9) : phaseShift_ns;
     const tShiftB = dcdcRes.isLLC ? 0 : Math.round(phaseShift_ns + ThalfDc * 1e9);
     lines.push(
-      `V_G3 g_q3 sw_b PULSE(0 12 ${tShiftA}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`,
-      `V_G4 g_q4 0 PULSE(0 12 ${tShiftB}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`
+      `V_G3 g_q3 sw_b PULSE(0 {VGS_DC} ${tShiftA}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`,
+      `V_G4 g_q4 0 PULSE(0 {VGS_DC} ${tShiftB}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`
     );
   }
 
   lines.push(
-    `L_LK sw_a pri_lk ${dcdcState.Llk_uH.toFixed(2)}u Rser=4m`,
-    dcdcRes.isLLC ? `C_RES pri_lk pri_hot ${dcdcState.Cr_nF.toFixed(1)}n` : `C_BLK pri_lk pri_hot 4.7u`
+    `L_LK sw_a pri_lk ${dcPassives.Llk_uH.toFixed(2)}u Rser=${llkRser}`,
+    dcdcRes.isLLC
+      ? `C_RES pri_lk pri_hot ${dcPassives.Cr_nF.toFixed(1)}n`
+      : `C_BLK pri_lk pri_hot ${dcPassives.Cblk_uF.toFixed(2)}u Rser=${dcPassives.Cblk_esr_mOhm.toFixed(1)}m`
   );
 
   if (dcdcState.txType === 'center-tapped') {
     lines.push(
-      `L_PRI pri_hot sw_b ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, dcdcRes.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `L_PRI pri_hot isns_node ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, dcdcRes.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `R_ISNS isns_node sw_b ${rIsnsOhm}`,
       `L_SEC1 sec_p sec_ct ${Lsec_uH.toFixed(3)}u`,
       `L_SEC2 sec_ct sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 L_SEC2 0.9995`,
       `XD_SR1 0 sec_p ${secModel.subcktName}`,
       `XD_SR2 0 sec_n ${secModel.subcktName}`,
-      `L_OUT sec_ct v_out ${dcdcState.Lo_uH.toFixed(2)}u Rser=1.5m`
+      `L_OUT sec_ct v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   } else if (dcdcState.txType === 'current-doubler') {
     lines.push(
-      `L_PRI pri_hot sw_b ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, dcdcRes.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `L_PRI pri_hot isns_node ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, dcdcRes.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `R_ISNS isns_node sw_b ${rIsnsOhm}`,
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
       `XD_SR1 0 sec_p ${secModel.subcktName}`,
       `XD_SR2 0 sec_n ${secModel.subcktName}`,
-      `L_OUT1 sec_p v_out ${dcdcState.Lo_uH.toFixed(2)}u Rser=1.5m`,
-      `L_OUT2 sec_n v_out ${dcdcState.Lo_uH.toFixed(2)}u Rser=1.5m`
+      `L_OUT1 sec_p v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
+      `L_OUT2 sec_n v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   } else {
     lines.push(
-      `L_PRI pri_hot sw_b ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, dcdcRes.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `L_PRI pri_hot isns_node ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, dcdcRes.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
+      `R_ISNS isns_node sw_b ${rIsnsOhm}`,
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
       `XD_SR1 sec_p v_rect_sec ${secModel.subcktName}`,
@@ -482,7 +721,7 @@ export function generateCombinedSystemSpiceNetlist(
       `XD_SR4 0 sec_n ${secModel.subcktName}`,
       `R_SNUB v_rect_sec snub_mid ${Math.max(2, dcdcRes.Rsnub_Ohm).toFixed(1)}`,
       `C_SNUB snub_mid 0 ${Math.max(220, Math.round(dcdcRes.Csnub_pF))}p`,
-      `L_OUT v_rect_sec v_out ${dcdcState.Lo_uH.toFixed(2)}u Rser=1.5m`
+      `L_OUT v_rect_sec v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   }
 
@@ -498,7 +737,7 @@ export function generateCombinedSystemSpiceNetlist(
     ...Array.from(
       new Map<string, string>([
         [swModel.subcktName, swModel.spiceText],
-        [boostDiode.subcktName, boostDiode.spiceText],
+        [isTotem ? lfSyncModel.subcktName : boostDiode.subcktName, isTotem ? lfSyncModel.spiceText : boostDiode.spiceText],
         [priModel.subcktName, priModel.spiceText],
         [secModel.subcktName, secModel.spiceText],
       ]).values()

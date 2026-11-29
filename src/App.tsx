@@ -1271,6 +1271,7 @@ function AppContent({ acdcState, setAcdcState, dcdcState, setDcdcState }: AppCon
 
   const handleExportActiveSpice = () => {
     const isCombined = domainTab === 'combined' || (outputMode === 'combined' && domainTab === 'small-signal');
+    const overrides = { inductorConfigs, capacitorConfigs };
     const text = isCombined
       ? generateCombinedSystemSpiceNetlist(
           acdcState,
@@ -1278,11 +1279,12 @@ function AppContent({ acdcState, setAcdcState, dcdcState, setDcdcState }: AppCon
           dcdcState,
           dcdcRes,
           sharedMcu,
-          effectiveCombinedSimTimeMs
+          effectiveCombinedSimTimeMs,
+          overrides
         )
       : domainTab === 'acdc'
-      ? generateAcDcSpiceNetlist(acdcState, acdcRes, effectiveAcdcSimTimeMs)
-      : generateDcDcSpiceNetlist(dcdcState, dcdcRes, effectiveDcdcSimTimeUs);
+      ? generateAcDcSpiceNetlist(acdcState, acdcRes, effectiveAcdcSimTimeMs, overrides)
+      : generateDcDcSpiceNetlist(dcdcState, dcdcRes, effectiveDcdcSimTimeUs, overrides);
     const filename = isCombined
       ? `voltcraft_combined_${acdcState.topology}_to_${dcdcState.topology}.cir`
       : domainTab === 'acdc'
@@ -1329,6 +1331,7 @@ function AppContent({ acdcState, setAcdcState, dcdcState, setDcdcState }: AppCon
 
   const handleExportActiveQspiceZip = () => {
     const isCombined = domainTab === 'combined' || (outputMode === 'combined' && domainTab === 'small-signal');
+    const overrides = { inductorConfigs, capacitorConfigs };
     const bundle = isCombined
       ? generateCombinedSystemQspiceBundle(
           acdcState,
@@ -1336,11 +1339,12 @@ function AppContent({ acdcState, setAcdcState, dcdcState, setDcdcState }: AppCon
           dcdcState,
           dcdcRes,
           sharedMcu,
-          effectiveCombinedSimTimeMs
+          effectiveCombinedSimTimeMs,
+          overrides
         )
       : domainTab === 'acdc'
-      ? generateAcDcQspiceBundle(acdcState, acdcRes, effectiveAcdcSimTimeMs)
-      : generateDcDcQspiceBundle(dcdcState, dcdcRes, effectiveDcdcSimTimeUs);
+      ? generateAcDcQspiceBundle(acdcState, acdcRes, effectiveAcdcSimTimeMs, overrides)
+      : generateDcDcQspiceBundle(dcdcState, dcdcRes, effectiveDcdcSimTimeUs, overrides);
     const filename = `${bundle.baseName}_qspice.zip`;
     const blob = new Blob([new Uint8Array(bundle.zipBytes)], { type: 'application/zip' });
     const url = URL.createObjectURL(blob);

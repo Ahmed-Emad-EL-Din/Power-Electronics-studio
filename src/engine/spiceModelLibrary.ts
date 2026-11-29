@@ -345,3 +345,51 @@ export function generatePfcBoostDiodeSubckt(vdcBusV: number): SpiceDeviceModel {
     spiceText: lines.join('\n'),
   };
 }
+
+/**
+ * Low-frequency (50/60 Hz) synchronous return leg MOSFET for Totem-Pole Bridgeless PFC.
+ */
+export function generatePfcLfSyncMosfetSubckt(vdcBusV: number): SpiceDeviceModel {
+  const isHv = vdcBusV > 520;
+  const spec: SemiconductorSpec = isHv
+    ? {
+        id: 'C3M0016120K_LF',
+        name: 'Wolfspeed 1200V 16mOhm LF Sync Leg',
+        tech: 'SiC MOSFET',
+        role: 'primary',
+        Vds_max_V: 1200,
+        Rds_on_25C_mOhm: 16,
+        alpha_R_per_C: 0.004,
+        Coss_er_pF: 230,
+        Coss_tr_pF: 360,
+        Qg_nC: 115,
+        Qrr_nC: 160,
+        Vsd_V: 3.4,
+        tr_ns: 22,
+        tf_ns: 18,
+        Rth_JC_CW: 0.27,
+        manufacturer: 'Wolfspeed',
+        packageType: 'TO-247-4',
+      }
+    : {
+        id: 'IPT60R022S7_LF',
+        name: 'Infineon 600V 22mOhm CoolMOS S7 LF Sync Leg',
+        tech: 'SJ Si MOSFET',
+        role: 'primary',
+        Vds_max_V: 600,
+        Rds_on_25C_mOhm: 22,
+        alpha_R_per_C: 0.007,
+        Coss_er_pF: 110,
+        Coss_tr_pF: 680,
+        Qg_nC: 95,
+        Qrr_nC: 480,
+        Vsd_V: 0.9,
+        tr_ns: 28,
+        tf_ns: 22,
+        Rth_JC_CW: 0.48,
+        manufacturer: 'Infineon',
+        packageType: 'TOLL',
+      };
+  return generateManufacturerMosfetSubckt(spec, 1);
+}
+
