@@ -567,6 +567,12 @@ const DcDcSchematicSvgContent: React.FC<{
   const isSync = state.rectMode === 'sync-fet';
   const showSecSnubber = isSecRcSnubberActive(state);
   const showSecRcdClamp = isSecRcdClampActive(state);
+  const clampLabel =
+    showSecRcdClamp && state.clampVariant !== 'sec-rcd-clamp'
+      ? `${state.clampVariant.toUpperCase()} + SEC-RCD`
+      : showSecRcdClamp
+      ? 'SEC-RCD-CLAMP'
+      : state.clampVariant.toUpperCase();
   const lagColor = res.zvsAchieved ? '#10b981' : '#f59e0b';
 
   const cinBank = getDefaultHybridCapBank('dcdc-cin', state);
@@ -601,7 +607,7 @@ const DcDcSchematicSvgContent: React.FC<{
           : 'PRIMARY FULL-BRIDGE (Q1–Q4)'}
       </text>
       <text x="365" y="24" fill="#38bdf8" fontSize="9.5" fontWeight="bold">
-        {isLLC ? 'RESONANT TANK (Cr, Lr, Lm)' : `ZVS TANK & CLAMP (${state.clampVariant.toUpperCase()})`}
+        {isLLC ? 'RESONANT TANK (Cr, Lr, Lm)' : `ZVS TANK & CLAMP (${clampLabel})`}
       </text>
       <text x="545" y="24" fill="#a855f7" fontSize="9.5" fontWeight="bold">
         HF TRANSFORMER ({res.core.name})
@@ -1454,6 +1460,13 @@ export const DcDcSchematicView: React.FC<{ res: DcDcResults }> = ({ res }) => {
     `${state.topology}_${state.txType}_${state.rectMode}_${state.controlType}`
   );
   const isSync = state.rectMode === 'sync-fet';
+  const secRcdOn = isSecRcdClampActive(state);
+  const clampSummary =
+    secRcdOn && state.clampVariant !== 'sec-rcd-clamp'
+      ? `${state.clampVariant.toUpperCase()} + SEC-RCD`
+      : secRcdOn
+      ? 'SEC-RCD-CLAMP'
+      : state.clampVariant.toUpperCase();
 
   return (
     <div className="bg-white dark:bg-[#14171f] border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
@@ -1465,7 +1478,7 @@ export const DcDcSchematicView: React.FC<{ res: DcDcResults }> = ({ res }) => {
           </span>
           <span className="text-xs font-mono text-slate-600 dark:text-slate-300">
             {state.topology.toUpperCase()} · {state.txType.toUpperCase()} ·{' '}
-            {isSync ? 'SYNC MOSFET SR' : 'SCHOTTKY DIODE'} · {state.clampVariant.toUpperCase()} ·{' '}
+            {isSync ? 'SYNC MOSFET SR' : 'SCHOTTKY DIODE'} · {clampSummary} ·{' '}
             {state.controlType.toUpperCase()}
           </span>
         </div>

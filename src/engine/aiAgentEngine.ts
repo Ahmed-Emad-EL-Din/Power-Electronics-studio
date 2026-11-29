@@ -9,6 +9,8 @@ import {
   AcDcDesignState,
   CORE_DATABASE,
   DcDcDesignState,
+  isSecRcSnubberActive,
+  isSecRcdClampActive,
   MATERIAL_DATABASE,
   SEMICONDUCTOR_DATABASE,
 } from '../data/databases';
@@ -233,6 +235,8 @@ export function buildAiDesignSnapshot(
         txType: dcdcState.txType,
         rectMode: dcdcState.rectMode,
         clampVariant: dcdcState.clampVariant,
+        secRcdClampEnabled: isSecRcdClampActive(dcdcState),
+        secSnubberEnabled: isSecRcSnubberActive(dcdcState),
         controlType: dcdcState.controlType,
         Vin_min_V: dcdcState.Vin_min_V,
         Vin_nom_V: dcdcState.Vin_nom_V,

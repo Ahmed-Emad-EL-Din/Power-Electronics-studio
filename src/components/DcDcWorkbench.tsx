@@ -3334,7 +3334,15 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
                   refY1: pinnedRes?.ringingSweep[idx]?.y1,
                   refY2: pinnedRes?.ringingSweep[idx]?.y2,
                 }))}
-                series1={{ label: `Clamped/Snubbed (${state.clampVariant})`, unit: 'V', color: '#06b6d4' }}
+                series1={{
+                  label: `Clamped/Snubbed (${
+                    isSecRcdClampActive(state) && state.clampVariant !== 'sec-rcd-clamp'
+                      ? `${state.clampVariant} + sec-rcd`
+                      : state.clampVariant
+                  })`,
+                  unit: 'V',
+                  color: '#06b6d4',
+                }}
                 series2={{ label: 'Unclamped Ringing (Llk + Coss,sec)', unit: 'V', color: '#f59e0b' }}
               />
             </div>
