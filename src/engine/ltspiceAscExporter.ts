@@ -13,11 +13,12 @@
 //    right-hand SPICE directive column so no .meas / B_ERR expression overlaps
 // ============================================================================
 
-import { AcDcDesignState, DcDcDesignState } from '../data/databases';
+import { AcDcDesignState, DcDcDesignState, isSecRcdClampActive, isSecRcSnubberActive } from '../data/databases';
 import { AcDcResults } from './acdcEngine';
 import { DcDcResults } from './dcdcEngine';
 import { expandHybridCapBankForSpice, getDefaultHybridCapBank } from './passiveDesignEngine';
 import {
+  dedupeSpiceSubcktBlocks,
   generateManufacturerMosfetSubckt,
   generateManufacturerRectifierSubckt,
   generatePfcBoostDiodeSubckt,
@@ -371,13 +372,13 @@ export function generateDcDcLtspiceAsc(
   asc.wirePath([[lastCinX, Y_BUS_BOT], [X_LEG_A, Y_BUS_BOT]]);
 
   // Leg A: Q1 (high) + Q2 (low)
-  const q1 = asc.placeMosfet(X_LEG_A, 224, 'Q1', priModel.subcktName, true);
+  const q1 = asc.placeMosfet(X_LEG_A, 224, 'Q1', priModel.compat3PinSubcktName, true);
   asc.wirePath([[X_LEG_A, Y_BUS_TOP], q1.drain]);
   asc.wirePath([q1.source, [X_LEG_A, Y_MID]]);
   asc.wirePath([[X_LEG_A - 80, q1.gate[1]], q1.gate]);
   asc.flag(X_LEG_A - 80, q1.gate[1], 'g1');
 
-  const q2 = asc.placeMosfet(X_LEG_A, 432, 'Q2', priModel.subcktName, true);
+  const q2 = asc.placeMosfet(X_LEG_A, 432, 'Q2', priModel.compat3PinSubcktName, true);
   asc.wirePath([[X_LEG_A, Y_MID], q2.drain]);
   asc.wirePath([q2.source, [X_LEG_A, Y_BUS_BOT]]);
   asc.wirePath([[X_LEG_A - 80, q2.gate[1]], q2.gate]);
@@ -397,13 +398,13 @@ export function generateDcDcLtspiceAsc(
     asc.wirePath([chbTop.bot, [X_LEG_B, Y_MID], chbBot.top]);
     asc.wirePath([chbBot.bot, [X_LEG_B, Y_BUS_BOT]]);
   } else {
-    const q3 = asc.placeMosfet(X_LEG_B, 224, 'Q3', priModel.subcktName, true);
+    const q3 = asc.placeMosfet(X_LEG_B, 224, 'Q3', priModel.compat3PinSubcktName, true);
     asc.wirePath([[X_LEG_B, Y_BUS_TOP], q3.drain]);
     asc.wirePath([q3.source, [X_LEG_B, Y_MID]]);
     asc.wirePath([[X_LEG_B - 80, q3.gate[1]], q3.gate]);
     asc.flag(X_LEG_B - 80, q3.gate[1], 'g3');
 
-    const q4 = asc.placeMosfet(X_LEG_B, 432, 'Q4', priModel.subcktName, true);
+    const q4 = asc.placeMosfet(X_LEG_B, 432, 'Q4', priModel.compat3PinSubcktName, true);
     asc.wirePath([[X_LEG_B, Y_MID], q4.drain]);
     asc.wirePath([q4.source, [X_LEG_B, Y_BUS_BOT]]);
     asc.wirePath([[X_LEG_B - 80, q4.gate[1]], q4.gate]);
@@ -431,6 +432,16 @@ export function generateDcDcLtspiceAsc(
   );
   asc.wirePath([llk.right, [1184, Y_TANK_TOP], cres.left]);
   asc.flag(1136, Y_TANK_TOP, 'pri_lk');
+
+  if (!res.isLLC && state.clampVariant === 'pri-diode-clamp') {
+    const dClmp1 = asc.placeVerticalDiodeUp('schottky', 1136, 208, 'D_CLMP1', 'D_CLMP_FAST', false);
+    const dClmp2 = asc.placeVerticalDiodeUp('schottky', 1136, 448, 'D_CLMP2', 'D_CLMP_FAST', false);
+    asc.flag(1136, 176, 'vin_pos');
+    asc.wirePath([[1136, 176], dClmp1.cathode]);
+    asc.wirePath([dClmp1.anode, [1136, Y_TANK_TOP], dClmp2.cathode]);
+    asc.wirePath([dClmp2.anode, [1136, 560]]);
+    asc.gnd(1136, 560);
+  }
 
   // Primary mirrored (M0 -> labels point LEFT), Secondary un-mirrored (R0 -> labels point RIGHT)
   const X_TX_PRI = 1408;
@@ -483,8 +494,8 @@ export function generateDcDcLtspiceAsc(
     asc.flag(1712, 240, 'sec_p');
     asc.flag(1712, 432, 'sec_n');
     if (useSrMosfet) {
-      const q1 = asc.placeMosfet(1808, 240, 'Q_SR1', secModel.subcktName, true);
-      const q2 = asc.placeMosfet(1808, 432, 'Q_SR2', secModel.subcktName, true);
+      const q1 = asc.placeMosfet(1808, 240, 'Q_SR1', secModel.compat3PinSubcktName, true);
+      const q2 = asc.placeMosfet(1808, 432, 'Q_SR2', secModel.compat3PinSubcktName, true);
       asc.wirePath([[1712, 240], q1.drain]);
       asc.wirePath([[1712, 432], q2.drain]);
       asc.flag(q1.gate[0], q1.gate[1], 'gsr1');
@@ -510,8 +521,8 @@ export function generateDcDcLtspiceAsc(
     asc.flag(1712, 240, 'sec_p');
     asc.flag(1712, 416, 'sec_n');
     if (useSrMosfet) {
-      const q1 = asc.placeMosfet(1824, 240, 'Q_SR1', secModel.subcktName, true);
-      const q2 = asc.placeMosfet(1824, 416, 'Q_SR2', secModel.subcktName, true);
+      const q1 = asc.placeMosfet(1824, 240, 'Q_SR1', secModel.compat3PinSubcktName, true);
+      const q2 = asc.placeMosfet(1824, 416, 'Q_SR2', secModel.compat3PinSubcktName, true);
       asc.wirePath([[1712, 240], q1.drain]);
       asc.wirePath([[1712, 416], q2.drain]);
       asc.flag(q1.gate[0], q1.gate[1], 'gsr1');
@@ -540,10 +551,10 @@ export function generateDcDcLtspiceAsc(
     const X_REC_1 = 1792;
     const X_REC_2 = 2016;
     if (useSrMosfet) {
-      const q1 = asc.placeMosfet(X_REC_1, 224, 'Q_SR1', secModel.subcktName, true);
-      const q2 = asc.placeMosfet(X_REC_1, 416, 'Q_SR2', secModel.subcktName, true);
-      const q3 = asc.placeMosfet(X_REC_2, 224, 'Q_SR3', secModel.subcktName, true);
-      const q4 = asc.placeMosfet(X_REC_2, 416, 'Q_SR4', secModel.subcktName, true);
+      const q1 = asc.placeMosfet(X_REC_1, 224, 'Q_SR1', secModel.compat3PinSubcktName, true);
+      const q2 = asc.placeMosfet(X_REC_1, 416, 'Q_SR2', secModel.compat3PinSubcktName, true);
+      const q3 = asc.placeMosfet(X_REC_2, 224, 'Q_SR3', secModel.compat3PinSubcktName, true);
+      const q4 = asc.placeMosfet(X_REC_2, 416, 'Q_SR4', secModel.compat3PinSubcktName, true);
 
       asc.wirePath([q1.drain, [X_REC_1, Y_OUT_RAIL], [X_REC_2, Y_OUT_RAIL], q3.drain]);
       asc.wirePath([[X_REC_2, Y_OUT_RAIL], [2112, Y_OUT_RAIL]]);
@@ -591,8 +602,8 @@ export function generateDcDcLtspiceAsc(
   }
 
   // Secondary RC Snubber & Optional Secondary Coil RCD Clamp
-  const emitSecSnubber = state.clampVariant === 'rc-snubber' || state.secSnubberEnabled !== false;
-  const emitSecRcd = state.clampVariant === 'sec-rcd-clamp';
+  const emitSecSnubber = isSecRcSnubberActive(state);
+  const emitSecRcd = isSecRcdClampActive(state);
   const rSnubStr = Math.max(2, res.Rsnub_Ohm).toFixed(1);
   const cSnubStr = `${Math.max(220, Math.round(res.Csnub_pF))}p`;
   if (emitSecSnubber) {
@@ -901,10 +912,17 @@ export function generateDcDcLtspiceAsc(
     992,
     `.meas TRAN Ipri_rms RMS I(L_LK) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`
   );
-  if (emitSecRcd) {
+  if (!res.isLLC && state.clampVariant === 'pri-diode-clamp') {
     asc.directive(
       X_DIR,
       1024,
+      '.MODEL D_CLMP_FAST D(Is=1e-10 N=1.2 Rs=0.05 Cjo=80p tt=15n BV=1200)'
+    );
+  }
+  if (emitSecRcd) {
+    asc.directive(
+      X_DIR,
+      1048,
       '.MODEL D_RCD_FAST D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)'
     );
   }
@@ -927,8 +945,9 @@ export function generateDcDcLtspiceAsc(
   // --------------------------------------------------------------------------
   // ZONE 6B: EMBEDDED MANUFACTURER SPICE .SUBCKT MODELS (ZERO MISSING LIBS)
   // --------------------------------------------------------------------------
-  asc.placeSpiceBlock(80, 1280, priModel.spiceText, 24);
-  asc.placeSpiceBlock(1440, 1280, secModel.spiceText, 24);
+  const [dcPriText, dcSecText] = dedupeSpiceSubcktBlocks([priModel.spiceText, secModel.spiceText]);
+  if (dcPriText) asc.placeSpiceBlock(80, 1280, dcPriText, 24);
+  if (dcSecText) asc.placeSpiceBlock(1440, 1280, dcSecText, 24);
 
   return asc.build();
 }
@@ -1038,7 +1057,7 @@ export function generateAcDcLtspiceAsc(
 
   // 3. 1-Phase or 2-Phase Interleaved Boost Stage (Manufacturer .SUBCKT)
   const lpfc1 = asc.placeHorizontalInd(1264, Y_VRECT, 'L_PFC1', `${state.Lpfc_uH.toFixed(1)}u`, 'Rser=8m');
-  const q1 = asc.placeMosfet(1440, 368, 'Q_PFC1', swModel.subcktName, true);
+  const q1 = asc.placeMosfet(1440, 368, 'Q_PFC1', swModel.compat3PinSubcktName, true);
   const db1 = asc.placeHorizontalDiode('schottky', 1488, Y_VRECT, 'D_B1', boostDiode.subcktName, true);
   asc.wirePath([lpfc1.right, [1440, Y_VRECT], db1.anode]);
   asc.wirePath([[1440, Y_VRECT], q1.drain]);
@@ -1054,7 +1073,7 @@ export function generateAcDcLtspiceAsc(
     asc.flag(1680, Y_VRECT, 'v_rect');
     const lpfc2 = asc.placeHorizontalInd(1728, Y_VRECT, 'L_PFC2', `${state.Lpfc_uH.toFixed(1)}u`, 'Rser=8m');
     asc.wirePath([[1680, Y_VRECT], lpfc2.left]);
-    const q2 = asc.placeMosfet(1920, 368, 'Q_PFC2', swModel.subcktName, true);
+    const q2 = asc.placeMosfet(1920, 368, 'Q_PFC2', swModel.compat3PinSubcktName, true);
     const db2 = asc.placeHorizontalDiode('schottky', 1968, Y_VRECT, 'D_B2', boostDiode.subcktName, true);
     asc.wirePath([lpfc2.right, [1920, Y_VRECT], db2.anode]);
     asc.wirePath([[1920, Y_VRECT], q2.drain]);
@@ -1150,8 +1169,9 @@ export function generateAcDcLtspiceAsc(
   asc.comment(X_DIR, 952, `Switch: ${swModel.manufacturer} ${res.sw.id} | Diode: ${boostDiode.manufacturer} ${boostDiode.mpn}`);
 
   // 5C. Manufacturer .SUBCKT SPICE Models
-  asc.placeSpiceBlock(80, 1168, swModel.spiceText, 24);
-  asc.placeSpiceBlock(1360, 1168, boostDiode.spiceText, 24);
+  const [acSwText, acDioText] = dedupeSpiceSubcktBlocks([swModel.spiceText, boostDiode.spiceText]);
+  if (acSwText) asc.placeSpiceBlock(80, 1168, acSwText, 24);
+  if (acDioText) asc.placeSpiceBlock(1360, 1168, acDioText, 24);
 
   return asc.build();
 }
@@ -1361,7 +1381,7 @@ export function generateCombinedSystemLtspiceAsc(
   asc.directive(80, Y_DIR + 160, `.tran 0 ${tStop_ms}m 0 100n`);
   asc.directive(80, Y_DIR + 200, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);
   asc.directive(80, Y_DIR + 240, `.meas TRAN Vout_avg AVG V(v_out) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);
-  if (dcdcState.clampVariant === 'sec-rcd-clamp') {
+  if (isSecRcdClampActive(dcdcState)) {
     asc.directive(
       1400,
       Y_DIR + 240,
@@ -1370,13 +1390,15 @@ export function generateCombinedSystemLtspiceAsc(
   }
 
   // Deduplicated Manufacturer .SUBCKT Blocks
-  const subckts = Array.from(
-    new Map<string, string>([
-      [swModel.subcktName, swModel.spiceText],
-      [boostDiode.subcktName, boostDiode.spiceText],
-      [priModel.subcktName, priModel.spiceText],
-      [secModel.subcktName, secModel.spiceText],
-    ]).values()
+  const subckts = dedupeSpiceSubcktBlocks(
+    Array.from(
+      new Map<string, string>([
+        [swModel.subcktName, swModel.spiceText],
+        [boostDiode.subcktName, boostDiode.spiceText],
+        [priModel.subcktName, priModel.spiceText],
+        [secModel.subcktName, secModel.spiceText],
+      ]).values()
+    )
   );
   asc.graphicRect(64, Y_DIR + 304, 2864, Y_DIR + 760);
   asc.comment(80, Y_DIR + 316, '8. MANUFACTURER SPICE .SUBCKT MODELS (DEDUPLICATED)');

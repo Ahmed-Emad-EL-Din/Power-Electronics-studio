@@ -197,6 +197,8 @@ export const DesignSolverProvider: React.FC<DesignSolverProviderProps> = ({
               changedKey === 'Np_turns' ||
               changedKey === 'Ns_turns' ||
               changedKey === 'clampVariant' ||
+              changedKey === 'secRcdClampEnabled' ||
+              changedKey === 'secSnubberEnabled' ||
               changedKey === 'topology')))
       ) {
         const pick = selectOptimalSecDeviceId(candidate);

@@ -245,7 +245,7 @@ export const SEMICONDUCTOR_DATABASE: SemiconductorSpec[] = [
   { id: 'BSC010N04LS', name: 'Infineon BSC010N04LS (40V 1.0mΩ SuperSO8 SR · LCSC C96748)', manufacturer: 'Infineon', packageType: 'TDSON-8 (5x6)', tech: 'OptiMOS SR', role: 'secondary', Vds_max_V: 40, Id_max_A: 100, Rds_on_25C_mOhm: 1.0, alpha_R_per_C: 0.0055, Coss_er_pF: 1920, Coss_tr_pF: 2680, Qg_nC: 98, Qgd_nC: 26, Rg_int_Ohm: 0.9, Qrr_nC: 54, Vsd_V: 0.76, tr_ns: 11, tf_ns: 8, Rth_JC_CW: 0.80, kelvinSource: false, unitPrice_USD: 1.25, lcscPartNumber: 'C96748', jlcpcbClass: 'Extended Part', lcscStock: 19400, distributorSku: 'LCSC C96748 · JLCPCB High-Volume SMD', datasheetSummary: 'Massive LCSC stock (19k+) 40V 1.0mΩ 5x6mm SMD synchronous rectifier for 12V output LLC/PSFB stages.' },
   { id: 'CRJQ150N10G2', name: 'CR Micro CRJQ150N10G2 (100V 1.5mΩ TOLL SR · LCSC C5129840)', manufacturer: 'CR Micro (China Resources)', packageType: 'TOLL-8L', tech: 'OptiMOS SR', role: 'secondary', Vds_max_V: 100, Id_max_A: 295, Rds_on_25C_mOhm: 1.5, alpha_R_per_C: 0.0063, Coss_er_pF: 1790, Coss_tr_pF: 2690, Qg_nC: 148, Qgd_nC: 41, Rg_int_Ohm: 1.3, Qrr_nC: 112, Vsd_V: 0.81, tr_ns: 15, tf_ns: 11, Rth_JC_CW: 0.36, kelvinSource: true, unitPrice_USD: 1.95, lcscPartNumber: 'C5129840', jlcpcbClass: 'Extended Part', lcscStock: 14800, distributorSku: 'LCSC C5129840 · Domestic TOLL Drop-In', datasheetSummary: 'High-stock LCSC drop-in TOLL 100V 1.5mΩ synchronous rectifier at 50% lower BOM cost than imported equivalents.' },
   { id: 'IPP041N15N5', name: 'Infineon IPP041N15N5 (150V 4.1mΩ SR · LCSC C508421)', manufacturer: 'Infineon', packageType: 'TO-220-3', tech: 'OptiMOS SR', role: 'secondary', Vds_max_V: 150, Id_max_A: 120, Rds_on_25C_mOhm: 4.1, alpha_R_per_C: 0.0068, Coss_er_pF: 890, Coss_tr_pF: 1320, Qg_nC: 82, Qgd_nC: 24, Rg_int_Ohm: 1.6, Qrr_nC: 185, Vsd_V: 0.85, tr_ns: 15, tf_ns: 10, Rth_JC_CW: 0.42, kelvinSource: false, unitPrice_USD: 3.30, lcscPartNumber: 'C508421', jlcpcbClass: 'Through-Hole', lcscStock: 4120, distributorSku: 'LCSC C508421 · DigiKey IPP041N15N5AKSA1-ND', datasheetSummary: '150V 4.1mΩ OptiMOS 5 SR with avalanche margin for center-tapped 48V–60V PSFB secondary stages.' },
-  { id: 'IPP110N20N3', name: 'Infineon IPP110N20N3 (200V 10.7mΩ SR · LCSC C2894120)', manufacturer: 'Infineon', packageType: 'TO-220-3', tech: 'OptiMOS SR', role: 'secondary', Vds_max_V: 200, Id_max_A: 88, Rds_on_25C_mOhm: 10.7, alpha_R_per_C: 0.0072, Coss_er_pF: 520, Coss_tr_pF: 810, Qg_nC: 66, Qgd_nC: 16, Rg_int_Ohm: 1.8, Qrr_nC: 240, Vsd_V: 0.90, tr_ns: 14, tf_ns: 10, Rth_JC_CW: 0.45, kelvinSource: false, unitPrice_USD: 3.15, lcscPartNumber: 'C2894120', jlcpcbClass: 'Through-Hole', lcscStock: 5280, distributorSku: 'LCSC C2894120 · DigiKey IPP110N20N3GXKSA1-ND', datasheetSummary: '200V 10.7mΩ OptiMOS 3 SR providing >25% ringing margin above 430V high-line full-bridge/CT transients.' },
+  { id: 'IPP110N20N3', name: 'Infineon IPP110N20N3 (200V 10.7mΩ SR · LCSC C2894120)', manufacturer: 'Infineon', packageType: 'TO-220-3', tech: 'OptiMOS SR', role: 'secondary', Vds_max_V: 200, Id_max_A: 88, Rds_on_25C_mOhm: 10.7, alpha_R_per_C: 0.0072, Coss_er_pF: 520, Coss_tr_pF: 810, Qg_nC: 66, Qgd_nC: 16, Rg_int_Ohm: 2.3, Qrr_nC: 240, Vsd_V: 0.90, tr_ns: 14, tf_ns: 10, Rth_JC_CW: 0.45, kelvinSource: false, unitPrice_USD: 3.15, lcscPartNumber: 'C2894120', jlcpcbClass: 'Through-Hole', lcscStock: 5280, distributorSku: 'LCSC C2894120 · DigiKey IPP110N20N3GXKSA1-ND', datasheetSummary: '200V 10.7mΩ OptiMOS 3 SR providing >25% ringing margin for 48V full-bridge/CT secondary transients reflected from 430V high-line primary input.' },
   { id: 'BSC160N20NSFD', name: 'Infineon BSC160N20NSFD (200V 16mΩ SuperSO8 SR · LCSC C2910488)', manufacturer: 'Infineon', packageType: 'TDSON-8 (5x6)', tech: 'OptiMOS SR', role: 'secondary', Vds_max_V: 200, Id_max_A: 56, Rds_on_25C_mOhm: 16.0, alpha_R_per_C: 0.0070, Coss_er_pF: 360, Coss_tr_pF: 550, Qg_nC: 44, Qgd_nC: 11, Rg_int_Ohm: 1.4, Qrr_nC: 170, Vsd_V: 0.88, tr_ns: 12, tf_ns: 8, Rth_JC_CW: 0.70, kelvinSource: false, unitPrice_USD: 2.25, lcscPartNumber: 'C2910488', jlcpcbClass: 'Extended Part', lcscStock: 7640, distributorSku: 'LCSC C2910488 · OptiMOS FD 200V SMD', datasheetSummary: 'Fast-recovery 200V 16mΩ TDSON-8 SMD synchronous rectifier for compact low-parasitic-inductance 48V secondary bridges.' },
 
   // --- High-Voltage SiC Schottky Diodes (LCSC Catalog) ---
@@ -535,6 +535,19 @@ export type DcDcTopologyFamily = 'psfb-1ph' | 'psfb-2ph' | 'llc-fb' | 'llc-hb';
 export type TransformerSecondaryType = 'center-tapped' | 'full-bridge' | 'current-doubler';
 export type RectifierDeviceType = 'sync-fet' | 'schottky-diode';
 export type ClampVariantType = 'pri-diode-clamp' | 'active-clamp' | 'sec-rcd-clamp' | 'rc-snubber';
+
+export function isSecRcdClampActive(
+  state: Pick<DcDcDesignState, 'clampVariant' | 'secRcdClampEnabled'>
+): boolean {
+  return state.clampVariant === 'sec-rcd-clamp' || Boolean(state.secRcdClampEnabled);
+}
+
+export function isSecRcSnubberActive(
+  state: Pick<DcDcDesignState, 'clampVariant' | 'secSnubberEnabled'>
+): boolean {
+  if (state.secSnubberEnabled !== undefined) return Boolean(state.secSnubberEnabled);
+  return state.clampVariant !== 'sec-rcd-clamp';
+}
 export type InterleavingPattern = 'none' | 'split-pri' | 'full-interleaved';
 export type DcDcControlType =
   | '2p2z'
@@ -550,6 +563,7 @@ export interface DcDcDesignState {
   txType: TransformerSecondaryType;
   rectMode: RectifierDeviceType;
   clampVariant: ClampVariantType;
+  secRcdClampEnabled?: boolean;
   secSnubberEnabled?: boolean;
   controlType: DcDcControlType;
   presetName: string;

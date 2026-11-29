@@ -4,7 +4,7 @@
 // and the Client-Side Multi-Page Vector PDF Generator (jsPDF).
 // ============================================================================
 
-import { AcDcDesignState, DcDcDesignState } from '../data/databases';
+import { AcDcDesignState, DcDcDesignState, isSecRcdClampActive, isSecRcSnubberActive } from '../data/databases';
 import { AcDcResults } from '../engine/acdcEngine';
 import { DcDcResults } from '../engine/dcdcEngine';
 import { DesignAlertSummary } from '../engine/designAlerts';
@@ -881,11 +881,15 @@ export function buildDesignReportModel(params: {
           },
           {
             label:
-              dcdcState.clampVariant === 'sec-rcd-clamp'
+              isSecRcdClampActive(dcdcState) && isSecRcSnubberActive(dcdcState)
+                ? `Sec RCD Clamp (${dcdcRes.Rrcd_Ohm} Ω || ${dcdcRes.Crcd_nF} nF) + RC Snubber (${dcdcRes.Rsnub_Ohm.toFixed(1)} Ω / ${dcdcRes.Csnub_pF.toFixed(0)} pF)`
+                : isSecRcdClampActive(dcdcState)
                 ? `Secondary Coil RCD Clamp (${dcdcRes.Rrcd_Ohm} Ω || ${dcdcRes.Crcd_nF} nF)`
-                : `RC Clamp / Snubber (${dcdcRes.Cclamp_nF.toFixed(0)} nF, ${dcdcRes.Rsnub_Ohm.toFixed(1)} Ω / ${dcdcRes.Csnub_pF.toFixed(0)} pF)`,
+                : isSecRcSnubberActive(dcdcState)
+                ? `RC Clamp / Snubber (${dcdcRes.Cclamp_nF.toFixed(0)} nF, ${dcdcRes.Rsnub_Ohm.toFixed(1)} Ω / ${dcdcRes.Csnub_pF.toFixed(0)} pF)`
+                : `Primary Clamp (${dcdcState.clampVariant.toUpperCase()} · Sec Snubber Disabled)`,
             detail:
-              dcdcState.clampVariant === 'sec-rcd-clamp'
+              isSecRcdClampActive(dcdcState)
                 ? `Clamps secondary winding overshoot to ${dcdcRes.Vsec_overshoot_V.toFixed(1)} V via STPSC10H065DY + ${dcdcRes.Rrcd_Ohm} Ω / ${dcdcRes.Crcd_nF} nF RCD network (${dcdcRes.Psnub_W.toFixed(1)} W loss).`
                 : `Damps secondary leakage/C_oss resonance at f_ring = ${dcdcRes.f_ring_MHz.toFixed(1)} MHz (Z_0 = ${dcdcRes.Z0_ring_Ohm.toFixed(1)} Ω) for ${dcdcRes.Psnub_W.toFixed(1)} W snubber dissipation.`,
           },

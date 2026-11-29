@@ -4,6 +4,8 @@ import {
   DcDcDesignState,
   MATERIAL_DATABASE,
   SEMICONDUCTOR_DATABASE,
+  isSecRcdClampActive,
+  isSecRcSnubberActive,
 } from '../data/databases';
 import { solveDcDcDesign } from './dcdcEngine';
 
@@ -283,14 +285,24 @@ export function selectOptimalSecDeviceId(state: DcDcDesignState): {
       ? (2 * state.Vin_max_V) / n
       : state.Vin_max_V / n;
   const wantDiode = state.rectMode === 'schottky-diode';
+  const hasPriActive = state.clampVariant === 'active-clamp';
+  const hasPriDiode = state.clampVariant === 'pri-diode-clamp';
+  const hasSecRcd = isSecRcdClampActive(state);
+  const hasSecRc = isSecRcSnubberActive(state);
   const clampMult =
-    state.clampVariant === 'active-clamp'
+    hasPriActive && hasSecRcd
+      ? 1.12
+      : hasPriActive
       ? 1.14
-      : state.clampVariant === 'sec-rcd-clamp'
+      : hasPriDiode && hasSecRcd
+      ? 1.16
+      : hasSecRcd
       ? 1.18
-      : state.clampVariant === 'pri-diode-clamp'
+      : hasPriDiode
       ? 1.24
-      : 1.44;
+      : hasSecRc
+      ? 1.36
+      : 1.52;
   const vSecReqStrict = isLLC
     ? vSecPkEst * 1.28
     : Math.max(vSecPkEst * clampMult * 1.25, vSecPkEst * 1.88 * 1.15);

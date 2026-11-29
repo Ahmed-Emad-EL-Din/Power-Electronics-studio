@@ -592,33 +592,45 @@ describe('Power Electronics Studio — Automated UI, Button, Theme & Code-Splitt
         .map((t) => t.textContent || '')
         .join(' | ');
 
-    // 1. Default DC-DC schematic displays actual chosen priDevice & secDevice part numbers
+    // 1. Default DC-DC schematic displays actual chosen priDevice & secDevice part numbers, plus Pri Dc1/Dc2 & default RC snubber
     let svgText = getSvgText();
     assert.ok(svgText.includes('C3M0032120K') || svgText.includes('IMZA65R027M1H'), `expected actual priDevice ID in schematic SVG, got snippet: ${svgText.slice(0, 200)}`);
     assert.ok(svgText.includes('IPP110N20N3'), 'expected actual secDevice ID IPP110N20N3 in schematic SVG');
-    assert.ok(!svgText.includes('Cs='), 'RC snubber should be hidden on schematic by default when pri-diode-clamp is active and secSnubberEnabled is off');
+    assert.ok(svgText.includes('Dc1') && svgText.includes('Cs='), 'default pri-diode-clamp preset enables both Dc1/Dc2 and RC snubber');
 
-    // 2. Switching to Sec RCD Clamp draws Drcd / Rrcd / Crcd on the schematic
-    const secRcdBtn = findButtonByText(host, 'Sec RCD Clamp');
-    assert.ok(secRcdBtn, 'expected Sec RCD Clamp button in Clamping / Snubber Network');
+    // 2. Enabling Secondary Coil RCD Clamp while keeping Pri Dc1/Dc2 active draws BOTH Dc1/Dc2 AND Drcd/Rrcd/Crcd simultaneously
+    const secRcdCheckbox = Array.from(host.querySelectorAll('label')).find((l) =>
+      (l.textContent || '').includes('Secondary Coil RCD Clamp')
+    )?.querySelector('input[type="checkbox"]') as HTMLInputElement | undefined;
+    assert.ok(secRcdCheckbox, 'expected Secondary Coil RCD Clamp checkbox');
     await act(async () => {
-      secRcdBtn.click();
+      secRcdCheckbox.click();
     });
     await flushAsync(80);
     svgText = getSvgText();
-    assert.ok(svgText.includes('Drcd') && svgText.includes('Rrcd=') && svgText.includes('Crcd='), 'expected wired Drcd/Rrcd/Crcd on schematic when Sec RCD Clamp is active');
+    assert.ok(svgText.includes('Dc1') && svgText.includes('Drcd') && svgText.includes('Rrcd=') && svgText.includes('Crcd='), 'expected BOTH Pri Dc1/Dc2 and Sec RCD Clamp active at the same time on schematic');
 
-    // 3. Toggling "Add Secondary RC Snubber on Diagram & Sim" shows Rs= / Cs= on the schematic
+    // 3. Unchecking Secondary RC Snubber removes Cs= / Rs from the schematic (leaving RCD clamp only)
     const snubCheckbox = Array.from(host.querySelectorAll('label')).find((l) =>
-      (l.textContent || '').includes('Add Secondary RC Snubber on Diagram & Sim')
+      (l.textContent || '').includes('Secondary RC Snubber')
     )?.querySelector('input[type="checkbox"]') as HTMLInputElement | undefined;
-    assert.ok(snubCheckbox, 'expected Add Secondary RC Snubber on Diagram & Sim checkbox');
+    assert.ok(snubCheckbox, 'expected Secondary RC Snubber checkbox');
+    assert.equal(snubCheckbox.checked, true, 'Secondary RC Snubber checkbox must reflect active default snubber');
     await act(async () => {
       snubCheckbox.click();
     });
     await flushAsync(80);
     svgText = getSvgText();
-    assert.ok(svgText.includes('Rs=') && svgText.includes('Cs='), 'expected wired Rs/Cs snubber on schematic when checkbox is enabled');
+    assert.ok(!svgText.includes('Cs='), 'unchecking Secondary RC Snubber must remove Cs= from schematic');
+    assert.ok(svgText.includes('Drcd') && svgText.includes('Dc1'), 'Pri Dc1/Dc2 and Sec RCD Clamp remain on schematic after removing RC snubber');
+
+    // Re-checking Secondary RC Snubber puts Cs= back on the schematic
+    await act(async () => {
+      snubCheckbox.click();
+    });
+    await flushAsync(80);
+    svgText = getSvgText();
+    assert.ok(svgText.includes('Cs='), 're-checking Secondary RC Snubber must put Cs= back on schematic');
 
     // 4. Switching to Active Clamp draws wired Qcl + Ccl
     const activeClampBtn = findButtonByText(host, 'Active Clamp');
