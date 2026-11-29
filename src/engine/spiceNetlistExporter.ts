@@ -61,9 +61,23 @@ function resolveDcDcSecModel(state: DcDcDesignState, res: DcDcResults): {
   };
 }
 
+function formatMosfetInst(
+  ref: string,
+  d: string,
+  g: string,
+  s: string,
+  sk: string,
+  model: ReturnType<typeof generateManufacturerMosfetSubckt>,
+  useKelvin = true
+): string {
+  return model.hasKelvinPin
+    ? `${ref} ${d} ${g} ${s} ${useKelvin ? sk : s} ${model.subcktName}`
+    : `${ref} ${d} ${g} ${s} ${model.subcktName}`;
+}
+
 function buildDcDcSrSpiceLines(
   txType: DcDcDesignState['txType'],
-  secSubcktName: string,
+  secModel: ReturnType<typeof generateManufacturerMosfetSubckt>,
   useSrMosfet: boolean,
   vRectNode: string,
   vgsParam: string,
@@ -71,6 +85,7 @@ function buildDcDcSrSpiceLines(
 ): string[] {
   const secP = `sec_p${suffix}`;
   const secN = `sec_n${suffix}`;
+  const secSubcktName = secModel.subcktName;
   if (!useSrMosfet) {
     if (txType === 'center-tapped' || txType === 'current-doubler') {
       return [
@@ -89,23 +104,27 @@ function buildDcDcSrSpiceLines(
   const g2 = `gsr2${suffix}`;
   const g3 = `gsr3${suffix}`;
   const g4 = `gsr4${suffix}`;
+  const sk1 = secModel.hasKelvinPin ? `sk_sr1${suffix}` : '0';
+  const sk2 = secModel.hasKelvinPin ? `sk_sr2${suffix}` : '0';
+  const sk1Fb = secModel.hasKelvinPin ? `sk_sr1${suffix}` : secP;
+  const sk3Fb = secModel.hasKelvinPin ? `sk_sr3${suffix}` : secN;
   if (txType === 'center-tapped' || txType === 'current-doubler') {
     return [
-      `XQ_SR1${suffix} ${secP} ${g1} 0 ${secSubcktName}`,
-      `XQ_SR2${suffix} ${secN} ${g2} 0 ${secSubcktName}`,
-      `B_GSR1${suffix} ${g1} 0 V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
-      `B_GSR2${suffix} ${g2} 0 V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
+      formatMosfetInst(`XQ_SR1${suffix}`, secP, g1, '0', sk1, secModel),
+      formatMosfetInst(`XQ_SR2${suffix}`, secN, g2, '0', sk2, secModel),
+      `B_GSR1${suffix} ${g1} ${sk1} V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
+      `B_GSR2${suffix} ${g2} ${sk2} V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
     ];
   }
   return [
-    `XQ_SR1${suffix} ${vRectNode} ${g1} ${secP} ${secSubcktName}`,
-    `XQ_SR2${suffix} ${secP} ${g2} 0 ${secSubcktName}`,
-    `XQ_SR3${suffix} ${vRectNode} ${g3} ${secN} ${secSubcktName}`,
-    `XQ_SR4${suffix} ${secN} ${g4} 0 ${secSubcktName}`,
-    `B_GSR1${suffix} ${g1} ${secP} V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
-    `B_GSR2${suffix} ${g2} 0 V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
-    `B_GSR3${suffix} ${g3} ${secN} V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
-    `B_GSR4${suffix} ${g4} 0 V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
+    formatMosfetInst(`XQ_SR1${suffix}`, vRectNode, g1, secP, sk1Fb, secModel),
+    formatMosfetInst(`XQ_SR2${suffix}`, secP, g2, '0', sk2, secModel),
+    formatMosfetInst(`XQ_SR3${suffix}`, vRectNode, g3, secN, sk3Fb, secModel),
+    formatMosfetInst(`XQ_SR4${suffix}`, secN, g4, '0', secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0', secModel),
+    `B_GSR1${suffix} ${g1} ${sk1Fb} V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
+    `B_GSR2${suffix} ${g2} ${sk2} V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
+    `B_GSR3${suffix} ${g3} ${sk3Fb} V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
+    `B_GSR4${suffix} ${g4} ${secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0'} V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
   ];
 }
 
@@ -134,6 +153,11 @@ export function generateDcDcSpiceNetlist(
 
   const priModel = generateManufacturerMosfetSubckt(res.priDevice, state.nParallelPri);
   const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(state, res);
+  const useKelvinPri = priModel.hasKelvinPin && state.kelvinSourcePri !== false;
+  const sk1 = useKelvinPri ? 'sk_q1' : 'sw_a';
+  const sk2 = useKelvinPri ? 'sk_q2' : '0';
+  const sk3 = useKelvinPri ? 'sk_q3' : 'sw_b';
+  const sk4 = useKelvinPri ? 'sk_q4' : '0';
 
   const n = Math.max(0.2, res.Np_actual / Math.max(1, res.Ns_actual));
   const Lpri_uH = Math.max(50, state.Lm_uH);
@@ -168,9 +192,9 @@ export function generateDcDcSpiceNetlist(
       (u) => `${u.refDes} vin_pos 0 ${u.cap_uF}u Rser=${u.esr_mOhm}m Lser=${u.esl_nH}n ; ${u.label}`
     ),
     ``,
-    `* Primary Switching Stage (Manufacturer .SUBCKT: ${priModel.subcktName})`,
-    `XQ1 vin_pos g_q1 sw_a ${priModel.subcktName}`,
-    `XQ2 sw_a g_q2 0 ${priModel.subcktName}`,
+    `* Primary Switching Stage (Manufacturer .SUBCKT: ${priModel.subcktName}, ${useKelvinPri ? '4-pin Kelvin gate return' : '3-pin source return'})`,
+    formatMosfetInst('XQ1', 'vin_pos', 'g_q1', 'sw_a', 'sk_q1', priModel, useKelvinPri),
+    formatMosfetInst('XQ2', 'sw_a', 'g_q2', '0', 'sk_q2', priModel, useKelvinPri),
     ``,
   ];
 
@@ -183,24 +207,24 @@ export function generateDcDcSpiceNetlist(
     );
   } else {
     header.push(
-      `XQ3 vin_pos g_q3 sw_b ${priModel.subcktName}`,
-      `XQ4 sw_b g_q4 0 ${priModel.subcktName}`,
+      formatMosfetInst('XQ3', 'vin_pos', 'g_q3', 'sw_b', 'sk_q3', priModel, useKelvinPri),
+      formatMosfetInst('XQ4', 'sw_b', 'g_q4', '0', 'sk_q4', priModel, useKelvinPri),
       ``
     );
   }
 
   header.push(
-    `* Isolated Gate PWM Generators (Vgs=${vgsDrv}V, source-referenced for high-side Q1 & Q3)`,
-    `V_G1 g_q1 sw_a PULSE(0 {VGS_DRV} 0 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-    `V_G2 g_q2 0 PULSE(0 {VGS_DRV} ${Math.round(Thalf * 1e9)}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`
+    `* Isolated Gate PWM Generators (Vgs=${vgsDrv}V, ${useKelvinPri ? 'Kelvin-source' : 'source'}-referenced)`,
+    `V_G1 g_q1 ${sk1} PULSE(0 {VGS_DRV} 0 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+    `V_G2 g_q2 ${sk2} PULSE(0 {VGS_DRV} ${Math.round(Thalf * 1e9)}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`
   );
 
   if (state.topology !== 'llc-hb') {
     const tShiftA = res.isLLC ? Math.round(Thalf * 1e9) : phaseShift_ns;
     const tShiftB = res.isLLC ? 0 : Math.round(phaseShift_ns + Thalf * 1e9);
     header.push(
-      `V_G3 g_q3 sw_b PULSE(0 {VGS_DRV} ${tShiftA}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-      `V_G4 g_q4 0 PULSE(0 {VGS_DRV} ${tShiftB}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`
+      `V_G3 g_q3 ${sk3} PULSE(0 {VGS_DRV} ${tShiftA}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+      `V_G4 g_q4 ${sk4} PULSE(0 {VGS_DRV} ${tShiftB}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`
     );
   }
 
@@ -230,7 +254,7 @@ export function generateDcDcSpiceNetlist(
     header.push(
       `* Active Clamp Network (${state.clampVariant}, C_clamp=${Math.max(10, Math.round(res.Cclamp_nF))}nF)`,
       `C_CLAMP pri_lk clmp_mid ${Math.max(10, Math.round(res.Cclamp_nF))}n Rser=5m`,
-      `XQ_CLAMP vin_pos g_q2 clmp_mid ${priModel.subcktName}`
+      formatMosfetInst('XQ_CLAMP', 'vin_pos', 'g_q2', 'clmp_mid', 'clmp_mid', priModel, false)
     );
   }
 
@@ -269,7 +293,7 @@ export function generateDcDcSpiceNetlist(
       `K_TX L_PRI L_SEC1 L_SEC2 0.9995`,
       ``,
       `* Secondary Center-Tapped Rectifier (${state.rectMode} -> ${secModel.subcktName})${emitSecSnubber ? ' & RC Snubber' : ''}`,
-      ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect', 'VGS_DRV'),
+      ...buildDcDcSrSpiceLines(state.txType, secModel, useSrMosfet, 'v_rect', 'VGS_DRV'),
       ...rcdClampLines('sec_ct', true),
       ...(emitSecSnubber ? [`R_SNUB sec_ct snub_mid ${rSnubStr}`, `C_SNUB snub_mid 0 ${cSnubStr}`] : []),
       `L_OUT sec_ct v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
@@ -282,7 +306,7 @@ export function generateDcDcSpiceNetlist(
       `K_TX L_PRI L_SEC1 0.9995`,
       ``,
       `* Secondary Current-Doubler Rectifier (${state.rectMode} -> ${secModel.subcktName})${emitSecSnubber ? ' & RC Snubbers' : ''}`,
-      ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect', 'VGS_DRV'),
+      ...buildDcDcSrSpiceLines(state.txType, secModel, useSrMosfet, 'v_rect', 'VGS_DRV'),
       ...rcdClampLines('sec_p', true),
       ...(emitSecSnubber
         ? [
@@ -303,7 +327,7 @@ export function generateDcDcSpiceNetlist(
       `K_TX L_PRI L_SEC1 0.9995`,
       ``,
       `* Secondary Full-Bridge Rectifier (${state.rectMode} -> ${secModel.subcktName})${emitSecSnubber ? ' & RC Snubber' : ''}`,
-      ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect', 'VGS_DRV'),
+      ...buildDcDcSrSpiceLines(state.txType, secModel, useSrMosfet, 'v_rect', 'VGS_DRV'),
       ...rcdClampLines('v_rect', true),
       ...(emitSecSnubber ? [`R_SNUB v_rect snub_mid ${rSnubStr}`, `C_SNUB snub_mid 0 ${cSnubStr}`] : []),
       `L_OUT v_rect v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
@@ -314,17 +338,21 @@ export function generateDcDcSpiceNetlist(
   if (state.topology === 'psfb-2ph') {
     const t90_ns = Math.round(Tsw_ns * 0.25);
     const t90B_ns = Math.round(Tsw_ns * 0.75);
+    const sk1_2 = useKelvinPri ? 'sk_q1_2' : 'sw_a2';
+    const sk2_2 = useKelvinPri ? 'sk_q2_2' : '0';
+    const sk3_2 = useKelvinPri ? 'sk_q3_2' : 'sw_b2';
+    const sk4_2 = useKelvinPri ? 'sk_q4_2' : '0';
     header.push(
       ``,
       `* Phase 2 Interleaved PSFB Stage (90-deg Carrier Interleave)`,
-      `XQ1_2 vin_pos g_q1_2 sw_a2 ${priModel.subcktName}`,
-      `XQ2_2 sw_a2 g_q2_2 0 ${priModel.subcktName}`,
-      `XQ3_2 vin_pos g_q3_2 sw_b2 ${priModel.subcktName}`,
-      `XQ4_2 sw_b2 g_q4_2 0 ${priModel.subcktName}`,
-      `V_G1_2 g_q1_2 sw_a2 PULSE(0 {VGS_DRV} ${t90_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-      `V_G2_2 g_q2_2 0 PULSE(0 {VGS_DRV} ${t90B_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-      `V_G3_2 g_q3_2 sw_b2 PULSE(0 {VGS_DRV} ${t90_ns + phaseShift_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-      `V_G4_2 g_q4_2 0 PULSE(0 {VGS_DRV} ${t90B_ns + phaseShift_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+      formatMosfetInst('XQ1_2', 'vin_pos', 'g_q1_2', 'sw_a2', 'sk_q1_2', priModel, useKelvinPri),
+      formatMosfetInst('XQ2_2', 'sw_a2', 'g_q2_2', '0', 'sk_q2_2', priModel, useKelvinPri),
+      formatMosfetInst('XQ3_2', 'vin_pos', 'g_q3_2', 'sw_b2', 'sk_q3_2', priModel, useKelvinPri),
+      formatMosfetInst('XQ4_2', 'sw_b2', 'g_q4_2', '0', 'sk_q4_2', priModel, useKelvinPri),
+      `V_G1_2 g_q1_2 ${sk1_2} PULSE(0 {VGS_DRV} ${t90_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+      `V_G2_2 g_q2_2 ${sk2_2} PULSE(0 {VGS_DRV} ${t90B_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+      `V_G3_2 g_q3_2 ${sk3_2} PULSE(0 {VGS_DRV} ${t90_ns + phaseShift_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
+      `V_G4_2 g_q4_2 ${sk4_2} PULSE(0 {VGS_DRV} ${t90B_ns + phaseShift_ns}n 10n 10n ${tOnHalf_ns}n ${Tsw_ns}n)`,
       `L_LK_2 sw_a2 pri_lk2 ${passives.Llk_uH.toFixed(2)}u Rser=${llkRser}`,
       `C_BLK_2 pri_lk2 pri_hot2 ${passives.Cblk_uF.toFixed(2)}u Rser=${passives.Cblk_esr_mOhm.toFixed(1)}m`,
       `L_PRI_2 pri_hot2 sw_b2 ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, res.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
@@ -333,21 +361,21 @@ export function generateDcDcSpiceNetlist(
             `L_SEC1_2 sec_p2 sec_ct2 ${Lsec_uH.toFixed(3)}u`,
             `L_SEC2_2 sec_ct2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
             `K_TX2 L_PRI_2 L_SEC1_2 L_SEC2_2 0.9995`,
-            ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
+            ...buildDcDcSrSpiceLines(state.txType, secModel, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
             `L_OUT_2 sec_ct2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
           ]
         : state.txType === 'current-doubler'
         ? [
             `L_SEC1_2 sec_p2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
             `K_TX2 L_PRI_2 L_SEC1_2 0.9995`,
-            ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
+            ...buildDcDcSrSpiceLines(state.txType, secModel, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
             `L_OUT1_2 sec_p2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
             `L_OUT2_2 sec_n2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
           ]
         : [
             `L_SEC1_2 sec_p2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
             `K_TX2 L_PRI_2 L_SEC1_2 0.9995`,
-            ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
+            ...buildDcDcSrSpiceLines(state.txType, secModel, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
             `L_OUT_2 v_rect2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
           ])
     );
@@ -465,53 +493,62 @@ export function generateAcDcSpiceNetlist(
   ];
 
   if (isTotem) {
+    const skS1 = lfSyncModel.hasKelvinPin ? 'sk_s1' : 'ac_n';
+    const skS2 = lfSyncModel.hasKelvinPin ? 'sk_s2' : '0';
+    const skH1 = swModel.hasKelvinPin ? 'sk_h1' : 'sw1';
+    const skL1 = swModel.hasKelvinPin ? 'sk_l1' : '0';
     lines.push(
       `* Bridgeless Totem-Pole PFC Power Stage (Zero Input Diode Bridge!)`,
       `* Low-Frequency Synchronous Return Leg (50/60 Hz Grid Unfolding: ${lfSyncModel.subcktName})`,
-      `XQ_S1 v_dc gs_neg ac_n ${lfSyncModel.subcktName}`,
-      `XQ_S2 ac_n gs_pos 0 ${lfSyncModel.subcktName}`,
-      `B_GSPOS gs_pos 0 V=12*0.5*(1+tanh(200*(V(ac_bus)-V(ac_n))))`,
-      `B_GSNEG gs_neg ac_n V=12*0.5*(1+tanh(200*(V(ac_n)-V(ac_bus))))`,
+      formatMosfetInst('XQ_S1', 'v_dc', 'gs_neg', 'ac_n', skS1, lfSyncModel),
+      formatMosfetInst('XQ_S2', 'ac_n', 'gs_pos', '0', skS2, lfSyncModel),
+      `B_GSPOS gs_pos ${skS2} V=12*0.5*(1+tanh(200*(V(ac_bus)-V(ac_n))))`,
+      `B_GSNEG gs_neg ${skS1} V=12*0.5*(1+tanh(200*(V(ac_n)-V(ac_bus))))`,
       `B_VRECT v_rect 0 V=abs(V(ac_bus)-V(ac_n))`,
       ``,
       `* Fast Totem-Pole Half-Bridge Leg 1 (${swModel.subcktName})`,
       `L_PFC1 ac_bus sw1 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-      `XQ_H1 v_dc gpfc1_hi sw1 ${swModel.subcktName}`,
-      `XQ_L1 sw1 gpfc1_lo 0 ${swModel.subcktName}`,
+      formatMosfetInst('XQ_H1', 'v_dc', 'gpfc1_hi', 'sw1', skH1, swModel),
+      formatMosfetInst('XQ_L1', 'sw1', 'gpfc1_lo', '0', skL1, swModel),
       `B_DUTY d_cmd 0 V=limit(1-V(v_rect)/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc))+KP_I*0.02*(${mpcFactor.toFixed(3)}*I(L_PFC1)),0.05,0.92)`,
       `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW} {0.02*TSW} 1n {TSW})`,
-      `B_PWM1L gpfc1_lo 0 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw1),12,0),if(V(d_cmd)<=V(saw1),12,0))`,
-      `B_PWM1H gpfc1_hi sw1 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw1),12,0),if(V(d_cmd)>V(saw1),12,0))`
+      `B_PWM1L gpfc1_lo ${skL1} V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw1),12,0),if(V(d_cmd)<=V(saw1),12,0))`,
+      `B_PWM1H gpfc1_hi ${skH1} V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw1),12,0),if(V(d_cmd)>V(saw1),12,0))`
     );
     if (nPh === 2) {
+      const skH2 = swModel.hasKelvinPin ? 'sk_h2' : 'sw2';
+      const skL2 = swModel.hasKelvinPin ? 'sk_l2' : '0';
       lines.push(
         `* Fast Totem-Pole Half-Bridge Leg 2 (180-deg Interleaved)`,
         `L_PFC2 ac_bus sw2 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-        `XQ_H2 v_dc gpfc2_hi sw2 ${swModel.subcktName}`,
-        `XQ_L2 sw2 gpfc2_lo 0 ${swModel.subcktName}`,
+        formatMosfetInst('XQ_H2', 'v_dc', 'gpfc2_hi', 'sw2', skH2, swModel),
+        formatMosfetInst('XQ_L2', 'sw2', 'gpfc2_lo', '0', skL2, swModel),
         `V_SAW2 saw2 0 PULSE(0 1 {0.5*TSW} {0.98*TSW} {0.02*TSW} 1n {TSW})`,
-        `B_PWM2L gpfc2_lo 0 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw2),12,0),if(V(d_cmd)<=V(saw2),12,0))`,
-        `B_PWM2H gpfc2_hi sw2 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw2),12,0),if(V(d_cmd)>V(saw2),12,0))`
+        `B_PWM2L gpfc2_lo ${skL2} V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw2),12,0),if(V(d_cmd)<=V(saw2),12,0))`,
+        `B_PWM2H gpfc2_hi ${skH2} V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw2),12,0),if(V(d_cmd)>V(saw2),12,0))`
       );
     }
   } else if (isDualBoost) {
+    const sk1 = swModel.hasKelvinPin ? 'sk_pfc1' : '0';
+    const sk2 = swModel.hasKelvinPin ? 'sk_pfc2' : '0';
     lines.push(
       `* Dual-Boost Semi-Bridgeless PFC Stage (No 4-Diode Input Bridge)`,
       `XD_RET1 0 ac_bus GBJ2510_DIODE`,
       `XD_RET2 0 ac_n GBJ2510_DIODE`,
       `B_VRECT v_rect 0 V=abs(V(ac_bus)-V(ac_n))`,
       `L_PFC1 ac_bus sw1 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-      `XQ_PFC1 sw1 g_pfc1 0 ${swModel.subcktName}`,
+      formatMosfetInst('XQ_PFC1', 'sw1', 'g_pfc1', '0', sk1, swModel),
       `XD_B1 sw1 v_dc ${boostDiode.subcktName}`,
       `L_PFC2 ac_n sw2 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-      `XQ_PFC2 sw2 g_pfc2 0 ${swModel.subcktName}`,
+      formatMosfetInst('XQ_PFC2', 'sw2', 'g_pfc2', '0', sk2, swModel),
       `XD_B2 sw2 v_dc ${boostDiode.subcktName}`,
       `B_DUTY d_cmd 0 V=limit(1-V(v_rect)/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc)),0.05,0.92)`,
       `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW} {0.02*TSW} 1n {TSW})`,
-      `B_PWM1 g_pfc1 0 V=if(V(ac_bus)>=V(ac_n) & V(d_cmd)>V(saw1),12,0)`,
-      `B_PWM2 g_pfc2 0 V=if(V(ac_n)>V(ac_bus) & V(d_cmd)>V(saw1),12,0)`
+      `B_PWM1 g_pfc1 ${sk1} V=if(V(ac_bus)>=V(ac_n) & V(d_cmd)>V(saw1),12,0)`,
+      `B_PWM2 g_pfc2 ${sk2} V=if(V(ac_n)>V(ac_bus) & V(d_cmd)>V(saw1),12,0)`
     );
   } else {
+    const sk1 = swModel.hasKelvinPin ? 'sk_pfc1' : '0';
     lines.push(
       `* Full-Wave Input Bridge Rectifier (Vishay GBJ2510)`,
       `XD_R1 ac_bus v_rect GBJ2510_DIODE`,
@@ -521,20 +558,21 @@ export function generateAcDcSpiceNetlist(
       ``,
       `* Boost Inductor Stage (${nPh}-Phase, Manufacturer .SUBCKT ${swModel.subcktName} & ${boostDiode.subcktName})`,
       `L_PFC1 v_rect sw1 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-      `XQ_PFC1 sw1 g_pfc1 0 ${swModel.subcktName}`,
+      formatMosfetInst('XQ_PFC1', 'sw1', 'g_pfc1', '0', sk1, swModel),
       `XD_B1 sw1 v_dc ${boostDiode.subcktName}`,
       `B_DUTY d_cmd 0 V=limit(1-abs(V(v_rect))/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc)),0.05,0.92)`,
       `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW} {0.02*TSW} 1n {TSW})`,
-      `B_PWM1 g_pfc1 0 V=if(V(d_cmd)>V(saw1),12,0)`
+      `B_PWM1 g_pfc1 ${sk1} V=if(V(d_cmd)>V(saw1),12,0)`
     );
 
     if (nPh === 2) {
+      const sk2 = swModel.hasKelvinPin ? 'sk_pfc2' : '0';
       lines.push(
         `L_PFC2 v_rect sw2 ${passives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-        `XQ_PFC2 sw2 g_pfc2 0 ${swModel.subcktName}`,
+        formatMosfetInst('XQ_PFC2', 'sw2', 'g_pfc2', '0', sk2, swModel),
         `XD_B2 sw2 v_dc ${boostDiode.subcktName}`,
         `V_SAW2 saw2 0 PULSE(0 1 {0.5*TSW} {0.98*TSW} {0.02*TSW} 1n {TSW})`,
-        `B_PWM2 g_pfc2 0 V=if(V(d_cmd)>V(saw2),12,0)`
+        `B_PWM2 g_pfc2 ${sk2} V=if(V(d_cmd)>V(saw2),12,0)`
       );
     }
   }
@@ -654,69 +692,85 @@ export function generateCombinedSystemSpiceNetlist(
   ];
 
   if (isTotem) {
+    const skS1 = lfSyncModel.hasKelvinPin ? 'sk_s1' : 'ac_n';
+    const skS2 = lfSyncModel.hasKelvinPin ? 'sk_s2' : '0';
+    const skH1 = swModel.hasKelvinPin ? 'sk_h1' : 'sw1';
+    const skL1 = swModel.hasKelvinPin ? 'sk_l1' : '0';
     lines.push(
-      `XQ_S1 v_dc gs_neg ac_n ${lfSyncModel.subcktName}`,
-      `XQ_S2 ac_n gs_pos 0 ${lfSyncModel.subcktName}`,
-      `B_GSPOS gs_pos 0 V=12*0.5*(1+tanh(200*(V(ac_bus)-V(ac_n))))`,
-      `B_GSNEG gs_neg ac_n V=12*0.5*(1+tanh(200*(V(ac_n)-V(ac_bus))))`,
+      formatMosfetInst('XQ_S1', 'v_dc', 'gs_neg', 'ac_n', skS1, lfSyncModel),
+      formatMosfetInst('XQ_S2', 'ac_n', 'gs_pos', '0', skS2, lfSyncModel),
+      `B_GSPOS gs_pos ${skS2} V=12*0.5*(1+tanh(200*(V(ac_bus)-V(ac_n))))`,
+      `B_GSNEG gs_neg ${skS1} V=12*0.5*(1+tanh(200*(V(ac_n)-V(ac_bus))))`,
       `B_VRECT v_rect 0 V=abs(V(ac_bus)-V(ac_n))`,
       `L_PFC1 ac_bus sw1 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-      `XQ_H1 v_dc gpfc1_hi sw1 ${swModel.subcktName}`,
-      `XQ_L1 sw1 gpfc1_lo 0 ${swModel.subcktName}`,
+      formatMosfetInst('XQ_H1', 'v_dc', 'gpfc1_hi', 'sw1', skH1, swModel),
+      formatMosfetInst('XQ_L1', 'sw1', 'gpfc1_lo', '0', skL1, swModel),
       `B_DUTY d_cmd 0 V=limit(1-V(v_rect)/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc)),0.05,0.92)`,
       `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
-      `B_PWM1L gpfc1_lo 0 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw1),12,0),if(V(d_cmd)<=V(saw1),12,0))`,
-      `B_PWM1H gpfc1_hi sw1 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw1),12,0),if(V(d_cmd)>V(saw1),12,0))`
+      `B_PWM1L gpfc1_lo ${skL1} V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw1),12,0),if(V(d_cmd)<=V(saw1),12,0))`,
+      `B_PWM1H gpfc1_hi ${skH1} V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw1),12,0),if(V(d_cmd)>V(saw1),12,0))`
     );
     if (nPh === 2) {
+      const skH2 = swModel.hasKelvinPin ? 'sk_h2' : 'sw2';
+      const skL2 = swModel.hasKelvinPin ? 'sk_l2' : '0';
       lines.push(
         `L_PFC2 ac_bus sw2 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-        `XQ_H2 v_dc gpfc2_hi sw2 ${swModel.subcktName}`,
-        `XQ_L2 sw2 gpfc2_lo 0 ${swModel.subcktName}`,
+        formatMosfetInst('XQ_H2', 'v_dc', 'gpfc2_hi', 'sw2', skH2, swModel),
+        formatMosfetInst('XQ_L2', 'sw2', 'gpfc2_lo', '0', skL2, swModel),
         `V_SAW2 saw2 0 PULSE(0 1 {0.5*TSW_PFC} {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
-        `B_PWM2L gpfc2_lo 0 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw2),12,0),if(V(d_cmd)<=V(saw2),12,0))`,
-        `B_PWM2H gpfc2_hi sw2 V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw2),12,0),if(V(d_cmd)>V(saw2),12,0))`
+        `B_PWM2L gpfc2_lo ${skL2} V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)>V(saw2),12,0),if(V(d_cmd)<=V(saw2),12,0))`,
+        `B_PWM2H gpfc2_hi ${skH2} V=if(V(ac_bus)>=V(ac_n),if(V(d_cmd)<=V(saw2),12,0),if(V(d_cmd)>V(saw2),12,0))`
       );
     }
   } else if (isDualBoost) {
+    const sk1 = swModel.hasKelvinPin ? 'sk_pfc1' : '0';
+    const sk2 = swModel.hasKelvinPin ? 'sk_pfc2' : '0';
     lines.push(
       `XD_RET1 0 ac_bus GBJ2510_DIODE`,
       `XD_RET2 0 ac_n GBJ2510_DIODE`,
       `B_VRECT v_rect 0 V=abs(V(ac_bus)-V(ac_n))`,
       `L_PFC1 ac_bus sw1 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-      `XQ_PFC1 sw1 g_pfc1 0 ${swModel.subcktName}`,
+      formatMosfetInst('XQ_PFC1', 'sw1', 'g_pfc1', '0', sk1, swModel),
       `XD_B1 sw1 v_dc ${boostDiode.subcktName}`,
       `L_PFC2 ac_n sw2 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-      `XQ_PFC2 sw2 g_pfc2 0 ${swModel.subcktName}`,
+      formatMosfetInst('XQ_PFC2', 'sw2', 'g_pfc2', '0', sk2, swModel),
       `XD_B2 sw2 v_dc ${boostDiode.subcktName}`,
       `B_DUTY d_cmd 0 V=limit(1-V(v_rect)/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc)),0.05,0.92)`,
       `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
-      `B_PWM1 g_pfc1 0 V=if(V(ac_bus)>=V(ac_n) & V(d_cmd)>V(saw1),12,0)`,
-      `B_PWM2 g_pfc2 0 V=if(V(ac_n)>V(ac_bus) & V(d_cmd)>V(saw1),12,0)`
+      `B_PWM1 g_pfc1 ${sk1} V=if(V(ac_bus)>=V(ac_n) & V(d_cmd)>V(saw1),12,0)`,
+      `B_PWM2 g_pfc2 ${sk2} V=if(V(ac_n)>V(ac_bus) & V(d_cmd)>V(saw1),12,0)`
     );
   } else {
+    const sk1 = swModel.hasKelvinPin ? 'sk_pfc1' : '0';
     lines.push(
       `XD_R1 ac_bus v_rect GBJ2510_DIODE`,
       `XD_R2 0 ac_bus GBJ2510_DIODE`,
       `XD_R3 ac_n v_rect GBJ2510_DIODE`,
       `XD_R4 0 ac_n GBJ2510_DIODE`,
       `L_PFC1 v_rect sw1 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-      `XQ_PFC1 sw1 g_pfc1 0 ${swModel.subcktName}`,
+      formatMosfetInst('XQ_PFC1', 'sw1', 'g_pfc1', '0', sk1, swModel),
       `XD_B1 sw1 v_dc ${boostDiode.subcktName}`,
       `B_DUTY d_cmd 0 V=limit(1-abs(V(v_rect))/max(50,V(v_dc))+KP_V*(VDC_REF-V(v_dc)),0.05,0.92)`,
       `V_SAW1 saw1 0 PULSE(0 1 0 {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
-      `B_PWM1 g_pfc1 0 V=if(V(d_cmd)>V(saw1),12,0)`
+      `B_PWM1 g_pfc1 ${sk1} V=if(V(d_cmd)>V(saw1),12,0)`
     );
     if (nPh === 2) {
+      const sk2 = swModel.hasKelvinPin ? 'sk_pfc2' : '0';
       lines.push(
         `L_PFC2 v_rect sw2 ${acPassives.Lpfc_uH.toFixed(1)}u Rser=${pfcRser}`,
-        `XQ_PFC2 sw2 g_pfc2 0 ${swModel.subcktName}`,
+        formatMosfetInst('XQ_PFC2', 'sw2', 'g_pfc2', '0', sk2, swModel),
         `XD_B2 sw2 v_dc ${boostDiode.subcktName}`,
         `V_SAW2 saw2 0 PULSE(0 1 {0.5*TSW_PFC} {0.98*TSW_PFC} {0.02*TSW_PFC} 1n {TSW_PFC})`,
-        `B_PWM2 g_pfc2 0 V=if(V(d_cmd)>V(saw2),12,0)`
+        `B_PWM2 g_pfc2 ${sk2} V=if(V(d_cmd)>V(saw2),12,0)`
       );
     }
   }
+
+  const useKelvinPriDc = priModel.hasKelvinPin && dcdcState.kelvinSourcePri !== false;
+  const skDc1 = useKelvinPriDc ? 'sk_q1' : 'sw_a';
+  const skDc2 = useKelvinPriDc ? 'sk_q2' : '0';
+  const skDc3 = useKelvinPriDc ? 'sk_q3' : 'sw_b';
+  const skDc4 = useKelvinPriDc ? 'sk_q4' : '0';
 
   lines.push(
     ``,
@@ -729,29 +783,29 @@ export function generateCombinedSystemSpiceNetlist(
       : `B_PG_OK pg_ok 0 V=0.5*(1+tanh(20*(V(v_dc)-${acdcState.Vdc_min_hold_V})))`,
     ``,
     `* --- STAGE 2: ISOLATED DC-DC CONVERTER (FED FROM SHARED v_dc BUS) ---`,
-    `XQ1 v_dc g_q1 sw_a ${priModel.subcktName}`,
-    `XQ2 sw_a g_q2 0 ${priModel.subcktName}`,
+    formatMosfetInst('XQ1', 'v_dc', 'g_q1', 'sw_a', 'sk_q1', priModel, useKelvinPriDc),
+    formatMosfetInst('XQ2', 'sw_a', 'g_q2', '0', 'sk_q2', priModel, useKelvinPriDc),
   );
 
   if (dcdcState.topology === 'llc-hb') {
     lines.push(`C_HB_TOP v_dc sw_b 22u`, `C_HB_BOT sw_b 0 22u`);
   } else {
     lines.push(
-      `XQ3 v_dc g_q3 sw_b ${priModel.subcktName}`,
-      `XQ4 sw_b g_q4 0 ${priModel.subcktName}`
+      formatMosfetInst('XQ3', 'v_dc', 'g_q3', 'sw_b', 'sk_q3', priModel, useKelvinPriDc),
+      formatMosfetInst('XQ4', 'sw_b', 'g_q4', '0', 'sk_q4', priModel, useKelvinPriDc)
     );
   }
 
   lines.push(
-    `V_G1 g_q1 sw_a PULSE(0 {VGS_DC} 0 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`,
-    `V_G2 g_q2 0 PULSE(0 {VGS_DC} ${Math.round(ThalfDc * 1e9)}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`
+    `V_G1 g_q1 ${skDc1} PULSE(0 {VGS_DC} 0 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`,
+    `V_G2 g_q2 ${skDc2} PULSE(0 {VGS_DC} ${Math.round(ThalfDc * 1e9)}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`
   );
   if (dcdcState.topology !== 'llc-hb') {
     const tShiftA = dcdcRes.isLLC ? Math.round(ThalfDc * 1e9) : phaseShift_ns;
     const tShiftB = dcdcRes.isLLC ? 0 : Math.round(phaseShift_ns + ThalfDc * 1e9);
     lines.push(
-      `V_G3 g_q3 sw_b PULSE(0 {VGS_DC} ${tShiftA}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`,
-      `V_G4 g_q4 0 PULSE(0 {VGS_DC} ${tShiftB}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`
+      `V_G3 g_q3 ${skDc3} PULSE(0 {VGS_DC} ${tShiftA}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`,
+      `V_G4 g_q4 ${skDc4} PULSE(0 {VGS_DC} ${tShiftB}n 10n 10n ${tOnHalf_ns}n ${TswDc_ns}n)`
     );
   }
 
@@ -785,7 +839,7 @@ export function generateCombinedSystemSpiceNetlist(
       `L_SEC1 sec_p sec_ct ${Lsec_uH.toFixed(3)}u`,
       `L_SEC2 sec_ct sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 L_SEC2 0.9995`,
-      ...buildDcDcSrSpiceLines(dcdcState.txType, secModel.subcktName, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
+      ...buildDcDcSrSpiceLines(dcdcState.txType, secModel, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
       ...combRcdLines,
       ...(emitSecSnubber
         ? [
@@ -801,7 +855,7 @@ export function generateCombinedSystemSpiceNetlist(
       `R_ISNS isns_node sw_b ${rIsnsOhm}`,
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
-      ...buildDcDcSrSpiceLines(dcdcState.txType, secModel.subcktName, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
+      ...buildDcDcSrSpiceLines(dcdcState.txType, secModel, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
       ...combRcdLines,
       ...(emitSecSnubber
         ? [
@@ -820,7 +874,7 @@ export function generateCombinedSystemSpiceNetlist(
       `R_ISNS isns_node sw_b ${rIsnsOhm}`,
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
-      ...buildDcDcSrSpiceLines(dcdcState.txType, secModel.subcktName, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
+      ...buildDcDcSrSpiceLines(dcdcState.txType, secModel, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
       ...combRcdLines,
       ...(emitSecSnubber
         ? [

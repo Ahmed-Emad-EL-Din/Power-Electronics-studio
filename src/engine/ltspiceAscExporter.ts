@@ -371,13 +371,13 @@ export function generateDcDcLtspiceAsc(
   asc.wirePath([[lastCinX, Y_BUS_BOT], [X_LEG_A, Y_BUS_BOT]]);
 
   // Leg A: Q1 (high) + Q2 (low)
-  const q1 = asc.placeMosfet(X_LEG_A, 224, 'Q1', priModel.subcktName, true);
+  const q1 = asc.placeMosfet(X_LEG_A, 224, 'Q1', priModel.compat3PinSubcktName, true);
   asc.wirePath([[X_LEG_A, Y_BUS_TOP], q1.drain]);
   asc.wirePath([q1.source, [X_LEG_A, Y_MID]]);
   asc.wirePath([[X_LEG_A - 80, q1.gate[1]], q1.gate]);
   asc.flag(X_LEG_A - 80, q1.gate[1], 'g1');
 
-  const q2 = asc.placeMosfet(X_LEG_A, 432, 'Q2', priModel.subcktName, true);
+  const q2 = asc.placeMosfet(X_LEG_A, 432, 'Q2', priModel.compat3PinSubcktName, true);
   asc.wirePath([[X_LEG_A, Y_MID], q2.drain]);
   asc.wirePath([q2.source, [X_LEG_A, Y_BUS_BOT]]);
   asc.wirePath([[X_LEG_A - 80, q2.gate[1]], q2.gate]);
@@ -397,13 +397,13 @@ export function generateDcDcLtspiceAsc(
     asc.wirePath([chbTop.bot, [X_LEG_B, Y_MID], chbBot.top]);
     asc.wirePath([chbBot.bot, [X_LEG_B, Y_BUS_BOT]]);
   } else {
-    const q3 = asc.placeMosfet(X_LEG_B, 224, 'Q3', priModel.subcktName, true);
+    const q3 = asc.placeMosfet(X_LEG_B, 224, 'Q3', priModel.compat3PinSubcktName, true);
     asc.wirePath([[X_LEG_B, Y_BUS_TOP], q3.drain]);
     asc.wirePath([q3.source, [X_LEG_B, Y_MID]]);
     asc.wirePath([[X_LEG_B - 80, q3.gate[1]], q3.gate]);
     asc.flag(X_LEG_B - 80, q3.gate[1], 'g3');
 
-    const q4 = asc.placeMosfet(X_LEG_B, 432, 'Q4', priModel.subcktName, true);
+    const q4 = asc.placeMosfet(X_LEG_B, 432, 'Q4', priModel.compat3PinSubcktName, true);
     asc.wirePath([[X_LEG_B, Y_MID], q4.drain]);
     asc.wirePath([q4.source, [X_LEG_B, Y_BUS_BOT]]);
     asc.wirePath([[X_LEG_B - 80, q4.gate[1]], q4.gate]);
@@ -493,8 +493,8 @@ export function generateDcDcLtspiceAsc(
     asc.flag(1712, 240, 'sec_p');
     asc.flag(1712, 432, 'sec_n');
     if (useSrMosfet) {
-      const q1 = asc.placeMosfet(1808, 240, 'Q_SR1', secModel.subcktName, true);
-      const q2 = asc.placeMosfet(1808, 432, 'Q_SR2', secModel.subcktName, true);
+      const q1 = asc.placeMosfet(1808, 240, 'Q_SR1', secModel.compat3PinSubcktName, true);
+      const q2 = asc.placeMosfet(1808, 432, 'Q_SR2', secModel.compat3PinSubcktName, true);
       asc.wirePath([[1712, 240], q1.drain]);
       asc.wirePath([[1712, 432], q2.drain]);
       asc.flag(q1.gate[0], q1.gate[1], 'gsr1');
@@ -520,8 +520,8 @@ export function generateDcDcLtspiceAsc(
     asc.flag(1712, 240, 'sec_p');
     asc.flag(1712, 416, 'sec_n');
     if (useSrMosfet) {
-      const q1 = asc.placeMosfet(1824, 240, 'Q_SR1', secModel.subcktName, true);
-      const q2 = asc.placeMosfet(1824, 416, 'Q_SR2', secModel.subcktName, true);
+      const q1 = asc.placeMosfet(1824, 240, 'Q_SR1', secModel.compat3PinSubcktName, true);
+      const q2 = asc.placeMosfet(1824, 416, 'Q_SR2', secModel.compat3PinSubcktName, true);
       asc.wirePath([[1712, 240], q1.drain]);
       asc.wirePath([[1712, 416], q2.drain]);
       asc.flag(q1.gate[0], q1.gate[1], 'gsr1');
@@ -550,10 +550,10 @@ export function generateDcDcLtspiceAsc(
     const X_REC_1 = 1792;
     const X_REC_2 = 2016;
     if (useSrMosfet) {
-      const q1 = asc.placeMosfet(X_REC_1, 224, 'Q_SR1', secModel.subcktName, true);
-      const q2 = asc.placeMosfet(X_REC_1, 416, 'Q_SR2', secModel.subcktName, true);
-      const q3 = asc.placeMosfet(X_REC_2, 224, 'Q_SR3', secModel.subcktName, true);
-      const q4 = asc.placeMosfet(X_REC_2, 416, 'Q_SR4', secModel.subcktName, true);
+      const q1 = asc.placeMosfet(X_REC_1, 224, 'Q_SR1', secModel.compat3PinSubcktName, true);
+      const q2 = asc.placeMosfet(X_REC_1, 416, 'Q_SR2', secModel.compat3PinSubcktName, true);
+      const q3 = asc.placeMosfet(X_REC_2, 224, 'Q_SR3', secModel.compat3PinSubcktName, true);
+      const q4 = asc.placeMosfet(X_REC_2, 416, 'Q_SR4', secModel.compat3PinSubcktName, true);
 
       asc.wirePath([q1.drain, [X_REC_1, Y_OUT_RAIL], [X_REC_2, Y_OUT_RAIL], q3.drain]);
       asc.wirePath([[X_REC_2, Y_OUT_RAIL], [2112, Y_OUT_RAIL]]);
@@ -1055,7 +1055,7 @@ export function generateAcDcLtspiceAsc(
 
   // 3. 1-Phase or 2-Phase Interleaved Boost Stage (Manufacturer .SUBCKT)
   const lpfc1 = asc.placeHorizontalInd(1264, Y_VRECT, 'L_PFC1', `${state.Lpfc_uH.toFixed(1)}u`, 'Rser=8m');
-  const q1 = asc.placeMosfet(1440, 368, 'Q_PFC1', swModel.subcktName, true);
+  const q1 = asc.placeMosfet(1440, 368, 'Q_PFC1', swModel.compat3PinSubcktName, true);
   const db1 = asc.placeHorizontalDiode('schottky', 1488, Y_VRECT, 'D_B1', boostDiode.subcktName, true);
   asc.wirePath([lpfc1.right, [1440, Y_VRECT], db1.anode]);
   asc.wirePath([[1440, Y_VRECT], q1.drain]);
@@ -1071,7 +1071,7 @@ export function generateAcDcLtspiceAsc(
     asc.flag(1680, Y_VRECT, 'v_rect');
     const lpfc2 = asc.placeHorizontalInd(1728, Y_VRECT, 'L_PFC2', `${state.Lpfc_uH.toFixed(1)}u`, 'Rser=8m');
     asc.wirePath([[1680, Y_VRECT], lpfc2.left]);
-    const q2 = asc.placeMosfet(1920, 368, 'Q_PFC2', swModel.subcktName, true);
+    const q2 = asc.placeMosfet(1920, 368, 'Q_PFC2', swModel.compat3PinSubcktName, true);
     const db2 = asc.placeHorizontalDiode('schottky', 1968, Y_VRECT, 'D_B2', boostDiode.subcktName, true);
     asc.wirePath([lpfc2.right, [1920, Y_VRECT], db2.anode]);
     asc.wirePath([[1920, Y_VRECT], q2.drain]);

@@ -265,18 +265,32 @@ function qsymL(
 
 /**
  * QSPICE NMOS symbol bound to a manufacturer .SUBCKT («type: X»).
- * Pins at rot=0: D=(x+100, y+200), G=(x-200, y), S=(x+100, y-200).
+ * Pins at rot=0:
+ * - 3-pin: D=(x+100, y+200), G=(x-200, y), S=(x+100, y-200).
+ * - 4-pin Kelvin: D=(x+100, y+200), G=(x-200, y), S=(x+100, y-200), SK=(x-100, y-200).
  * Library is loaded once globally via `.lib voltcraft_models.lib`.
  */
-function qsymNmosSubckt(ref: string, subcktName: string, x: number, y: number): string[] {
+function qsymNmosSubckt(
+  ref: string,
+  subcktName: string,
+  x: number,
+  y: number,
+  hasKelvinPin = false
+): string[] {
   return [
     `  «component (${x},${y}) 0 0`,
-    `    «symbol NMOS`,
+    `    «symbol ${hasKelvinPin ? 'NMOS_KELVIN' : 'NMOS'}`,
     `      «type: X»`,
-    `      «description: N-Channel Power Switch (.SUBCKT ${subcktName})»`,
+    `      «description: N-Channel Power Switch (.SUBCKT ${subcktName}${hasKelvinPin ? ' 4-pin Kelvin' : ''})»`,
     `      «shorted pins: false»`,
     `      «line (100,200) (100,150) 0 0 0x1000000 -1 -1»`,
     `      «line (100,-150) (100,-200) 0 0 0x1000000 -1 -1»`,
+    ...(hasKelvinPin
+      ? [
+          `      «line (-50,-150) (-100,-150) 0 0 0x1000000 -1 -1»`,
+          `      «line (-100,-150) (-100,-200) 0 0 0x1000000 -1 -1»`,
+        ]
+      : []),
     `      «line (-100,150) (-100,-150) 0 0 0x1000000 -1 -1»`,
     `      «line (-100,0) (-200,0) 0 0 0x1000000 -1 -1»`,
     `      «line (100,-150) (-50,-150) 0 0 0x1000000 -1 -1»`,
@@ -288,6 +302,7 @@ function qsymNmosSubckt(ref: string, subcktName: string, x: number, y: number): 
     `      «pin (100,200) (0,0) 1 0 0 0x0 -1 "D"»`,
     `      «pin (-200,0) (0,0) 1 0 0 0x0 -1 "G"»`,
     `      «pin (100,-200) (0,0) 1 0 0 0x0 -1 "S"»`,
+    ...(hasKelvinPin ? [`      «pin (-100,-200) (0,0) 1 0 0 0x0 -1 "SK"»`] : []),
     `    »`,
     `  »`,
   ];
@@ -910,7 +925,8 @@ function buildDcDcSrGateDriveQschLines(
   txType: DcDcDesignState['txType'],
   useSrMosfet: boolean,
   yRow: number,
-  suffix = ''
+  suffix = '',
+  secHasKelvin = false
 ): string[] {
   if (!useSrMosfet) return [];
   const secP = `sec_p${suffix}`;
@@ -919,6 +935,11 @@ function buildDcDcSrGateDriveQschLines(
   const gsr2 = `gsr2${suffix}`;
   const gsr3 = `gsr3${suffix}`;
   const gsr4 = `gsr4${suffix}`;
+  const sk1 = secHasKelvin ? `sk_sr1${suffix}` : 'GND';
+  const sk2 = secHasKelvin ? `sk_sr2${suffix}` : 'GND';
+  const sk1Fb = secHasKelvin ? `sk_sr1${suffix}` : secP;
+  const sk3Fb = secHasKelvin ? `sk_sr3${suffix}` : secN;
+  const sk4Fb = secHasKelvin ? `sk_sr4${suffix}` : 'GND';
 
   if (txType === 'center-tapped' || txType === 'current-doubler') {
     return [
@@ -931,8 +952,8 @@ function buildDcDcSrGateDriveQschLines(
       ),
       wire(-10600, yRow + 200, -10600, yRow + 400, gsr1),
       netLabel(-10600, yRow + 400, gsr1),
-      wire(-10600, yRow - 200, -10600, yRow - 400, 'GND'),
-      netLabel(-10600, yRow - 400, 'GND'),
+      wire(-10600, yRow - 200, -10600, yRow - 400, sk1),
+      netLabel(-10600, yRow - 400, sk1),
 
       ...qsymBv(
         `B_GSR2${suffix}`,
@@ -943,8 +964,8 @@ function buildDcDcSrGateDriveQschLines(
       ),
       wire(-7200, yRow + 200, -7200, yRow + 400, gsr2),
       netLabel(-7200, yRow + 400, gsr2),
-      wire(-7200, yRow - 200, -7200, yRow - 400, 'GND'),
-      netLabel(-7200, yRow - 400, 'GND'),
+      wire(-7200, yRow - 200, -7200, yRow - 400, sk2),
+      netLabel(-7200, yRow - 400, sk2),
     ];
   }
 
@@ -958,8 +979,8 @@ function buildDcDcSrGateDriveQschLines(
     ),
     wire(-10600, yRow + 200, -10600, yRow + 400, gsr1),
     netLabel(-10600, yRow + 400, gsr1),
-    wire(-10600, yRow - 200, -10600, yRow - 400, secP),
-    netLabel(-10600, yRow - 400, secP),
+    wire(-10600, yRow - 200, -10600, yRow - 400, sk1Fb),
+    netLabel(-10600, yRow - 400, sk1Fb),
 
     ...qsymBv(
       `B_GSR2${suffix}`,
@@ -970,8 +991,8 @@ function buildDcDcSrGateDriveQschLines(
     ),
     wire(-7200, yRow + 200, -7200, yRow + 400, gsr2),
     netLabel(-7200, yRow + 400, gsr2),
-    wire(-7200, yRow - 200, -7200, yRow - 400, 'GND'),
-    netLabel(-7200, yRow - 400, 'GND'),
+    wire(-7200, yRow - 200, -7200, yRow - 400, sk2),
+    netLabel(-7200, yRow - 400, sk2),
 
     ...qsymBv(
       `B_GSR3${suffix}`,
@@ -982,8 +1003,8 @@ function buildDcDcSrGateDriveQschLines(
     ),
     wire(-3800, yRow + 200, -3800, yRow + 400, gsr3),
     netLabel(-3800, yRow + 400, gsr3),
-    wire(-3800, yRow - 200, -3800, yRow - 400, secN),
-    netLabel(-3800, yRow - 400, secN),
+    wire(-3800, yRow - 200, -3800, yRow - 400, sk3Fb),
+    netLabel(-3800, yRow - 400, sk3Fb),
 
     ...qsymBv(
       `B_GSR4${suffix}`,
@@ -994,8 +1015,8 @@ function buildDcDcSrGateDriveQschLines(
     ),
     wire(-400, yRow + 200, -400, yRow + 400, gsr4),
     netLabel(-400, yRow + 400, gsr4),
-    wire(-400, yRow - 200, -400, yRow - 400, 'GND'),
-    netLabel(-400, yRow - 400, 'GND'),
+    wire(-400, yRow - 200, -400, yRow - 400, sk4Fb),
+    netLabel(-400, yRow - 400, sk4Fb),
   ];
 }
 
@@ -1064,6 +1085,17 @@ function buildDcDcPowerStageLines(
     const g4 = suffix ? `g4${suffix}` : 'g4';
     const swa = suffix ? `sw_a${suffix}` : 'sw_a';
     const swb = suffix ? `sw_b${suffix}` : 'sw_b';
+    const priHasKelvin = priModel.hasKelvinPin;
+    const useKelvinPri = priHasKelvin && state.kelvinSourcePri !== false;
+    const sk1 = useKelvinPri ? (suffix ? `sk1${suffix}` : 'sk1') : swa;
+    const sk2 = useKelvinPri ? (suffix ? `sk2${suffix}` : 'sk2') : 'GND';
+    const sk3 = useKelvinPri ? (suffix ? `sk3${suffix}` : 'sk3') : swb;
+    const sk4 = useKelvinPri ? (suffix ? `sk4${suffix}` : 'sk4') : 'GND';
+    const secHasKelvin = useSrMosfet && secModel.hasKelvinPin;
+    const skSr1 = suffix ? `sk_sr1${suffix}` : 'sk_sr1';
+    const skSr2 = suffix ? `sk_sr2${suffix}` : 'sk_sr2';
+    const skSr3 = suffix ? `sk_sr3${suffix}` : 'sk_sr3';
+    const skSr4 = suffix ? `sk_sr4${suffix}` : 'sk_sr4';
     const priLk = suffix ? `pri_lk${suffix}` : 'pri_lk';
     const priHot = suffix ? `pri_hot${suffix}` : 'pri_hot';
     const isnsNode = suffix ? `isns_node${suffix}` : 'isns_node';
@@ -1080,8 +1112,8 @@ function buildDcDcPowerStageLines(
 
     out.push(
       // --- ZONE 2: PRIMARY BRIDGE LEGS ---
-      ...qsymNmosSubckt(`Q1${suffix}`, priModel.subcktName, -2400, 1400 + dy),
-      ...qsymNmosSubckt(`Q2${suffix}`, priModel.subcktName, -2400, 400 + dy),
+      ...qsymNmosSubckt(`Q1${suffix}`, priModel.subcktName, -2400, 1400 + dy, priHasKelvin),
+      ...qsymNmosSubckt(`Q2${suffix}`, priModel.subcktName, -2400, 400 + dy, priHasKelvin),
       wire(-2300, 1800 + dy, -2300, 1600 + dy, 'vin_pos'),
       wire(-2300, 1200 + dy, -2300, 900 + dy, swa),
       wire(-2300, 900 + dy, -2300, 600 + dy, swa),
@@ -1090,6 +1122,14 @@ function buildDcDcPowerStageLines(
       netLabel(-2800, 1400 + dy, g1),
       wire(-2600, 400 + dy, -2800, 400 + dy, g2),
       netLabel(-2800, 400 + dy, g2),
+      ...(priHasKelvin
+        ? [
+            wire(-2500, 1200 + dy, -2800, 1200 + dy, sk1),
+            netLabel(-2800, 1200 + dy, sk1),
+            wire(-2500, 200 + dy, -2800, 200 + dy, sk2),
+            netLabel(-2800, 200 + dy, sk2),
+          ]
+        : []),
       netLabel(-2300, 900 + dy, swa)
     );
 
@@ -1118,8 +1158,8 @@ function buildDcDcPowerStageLines(
       );
     } else {
       out.push(
-        ...qsymNmosSubckt(`Q3${suffix}`, priModel.subcktName, -600, 1400 + dy),
-        ...qsymNmosSubckt(`Q4${suffix}`, priModel.subcktName, -600, 400 + dy),
+        ...qsymNmosSubckt(`Q3${suffix}`, priModel.subcktName, -600, 1400 + dy, priHasKelvin),
+        ...qsymNmosSubckt(`Q4${suffix}`, priModel.subcktName, -600, 400 + dy, priHasKelvin),
         wire(-2300, 1800 + dy, -500, 1800 + dy, 'vin_pos'),
         wire(-500, 1800 + dy, -500, 1600 + dy, 'vin_pos'),
         wire(-500, 1200 + dy, -500, 900 + dy, swb),
@@ -1130,6 +1170,14 @@ function buildDcDcPowerStageLines(
         netLabel(-1000, 1400 + dy, g3),
         wire(-800, 400 + dy, -1000, 400 + dy, g4),
         netLabel(-1000, 400 + dy, g4),
+        ...(priHasKelvin
+          ? [
+              wire(-700, 1200 + dy, -1000, 1200 + dy, sk3),
+              netLabel(-1000, 1200 + dy, sk3),
+              wire(-700, 200 + dy, -1000, 200 + dy, sk4),
+              netLabel(-1000, 200 + dy, sk4),
+            ]
+          : []),
         netLabel(-500, 900 + dy, swb)
       );
     }
@@ -1187,10 +1235,17 @@ function buildDcDcPowerStageLines(
       out.push(
         ...qsymC(`C_CLAMP${suffix}`, `${Math.max(10, Math.round(res.Cclamp_nF))}n`, 1900, 2200 + dy, 0, 'Rser=5m'),
         wire(1900, 1400 + dy, 1900, 2000 + dy, priLk),
-        ...qsymNmosSubckt(`Q_CLAMP${suffix}`, priModel.subcktName, 2900, 2200 + dy),
+        ...qsymNmosSubckt(`Q_CLAMP${suffix}`, priModel.subcktName, 2900, 2200 + dy, priHasKelvin),
         wire(1900, 2400 + dy, 2500, 2400 + dy, clmpMid),
-        wire(2500, 2400 + dy, 2500, 2000 + dy, clmpMid),
-        wire(2500, 2000 + dy, 3000, 2000 + dy, clmpMid),
+        wire(2500, 2400 + dy, 2500, 1850 + dy, clmpMid),
+        wire(2500, 1850 + dy, 3000, 1850 + dy, clmpMid),
+        wire(3000, 1850 + dy, 3000, 2000 + dy, clmpMid),
+        ...(priHasKelvin
+          ? [
+              wire(2800, 2000 + dy, 2650, 2000 + dy, clmpMid),
+              netLabel(2650, 2000 + dy, clmpMid),
+            ]
+          : []),
         netLabel(2500, 2400 + dy, clmpMid),
         netLabel(3000, 2400 + dy, 'vin_pos'),
         wire(2700, 2200 + dy, 2600, 2200 + dy, g2),
@@ -1223,12 +1278,20 @@ function buildDcDcPowerStageLines(
 
         ...(useSrMosfet
           ? [
-              ...qsymNmosSubckt(`Q_SR1${suffix}`, secModel.subcktName, 5800, 1400 + dy),
-              ...qsymNmosSubckt(`Q_SR2${suffix}`, secModel.subcktName, 5800, 400 + dy),
+              ...qsymNmosSubckt(`Q_SR1${suffix}`, secModel.subcktName, 5800, 1400 + dy, secHasKelvin),
+              ...qsymNmosSubckt(`Q_SR2${suffix}`, secModel.subcktName, 5800, 400 + dy, secHasKelvin),
               wire(5600, 1400 + dy, 5300, 1400 + dy, gsr1),
               netLabel(5300, 1400 + dy, gsr1),
               wire(5600, 400 + dy, 5300, 400 + dy, gsr2),
               netLabel(5300, 400 + dy, gsr2),
+              ...(secHasKelvin
+                ? [
+                    wire(5700, 1200 + dy, 5300, 1200 + dy, skSr1),
+                    netLabel(5300, 1200 + dy, skSr1),
+                    wire(5700, 200 + dy, 5300, 200 + dy, skSr2),
+                    netLabel(5300, 200 + dy, skSr2),
+                  ]
+                : []),
             ]
           : [
               ...qsymDiodeSubckt(`D_SR1${suffix}`, secModel.subcktName, 5800, 1400 + dy, 0),
@@ -1293,12 +1356,20 @@ function buildDcDcPowerStageLines(
 
         ...(useSrMosfet
           ? [
-              ...qsymNmosSubckt(`Q_SR1${suffix}`, secModel.subcktName, 5800, 400 + dy),
-              ...qsymNmosSubckt(`Q_SR2${suffix}`, secModel.subcktName, 7400, 400 + dy),
+              ...qsymNmosSubckt(`Q_SR1${suffix}`, secModel.subcktName, 5800, 400 + dy, secHasKelvin),
+              ...qsymNmosSubckt(`Q_SR2${suffix}`, secModel.subcktName, 7400, 400 + dy, secHasKelvin),
               wire(5600, 400 + dy, 5300, 400 + dy, gsr1),
               netLabel(5300, 400 + dy, gsr1),
               wire(7200, 400 + dy, 6900, 400 + dy, gsr2),
               netLabel(6900, 400 + dy, gsr2),
+              ...(secHasKelvin
+                ? [
+                    wire(5700, 200 + dy, 5300, 200 + dy, skSr1),
+                    netLabel(5300, 200 + dy, skSr1),
+                    wire(7300, 200 + dy, 6900, 200 + dy, skSr2),
+                    netLabel(6900, 200 + dy, skSr2),
+                  ]
+                : []),
             ]
           : [
               ...qsymDiodeSubckt(`D_SR1${suffix}`, secModel.subcktName, 5800, 400 + dy, 0),
@@ -1381,10 +1452,10 @@ function buildDcDcPowerStageLines(
 
         ...(useSrMosfet
           ? [
-              ...qsymNmosSubckt(`Q_SR1${suffix}`, secModel.subcktName, 5800, 1400 + dy),
-              ...qsymNmosSubckt(`Q_SR2${suffix}`, secModel.subcktName, 5800, 400 + dy),
-              ...qsymNmosSubckt(`Q_SR3${suffix}`, secModel.subcktName, 7600, 1400 + dy),
-              ...qsymNmosSubckt(`Q_SR4${suffix}`, secModel.subcktName, 7600, 400 + dy),
+              ...qsymNmosSubckt(`Q_SR1${suffix}`, secModel.subcktName, 5800, 1400 + dy, secHasKelvin),
+              ...qsymNmosSubckt(`Q_SR2${suffix}`, secModel.subcktName, 5800, 400 + dy, secHasKelvin),
+              ...qsymNmosSubckt(`Q_SR3${suffix}`, secModel.subcktName, 7600, 1400 + dy, secHasKelvin),
+              ...qsymNmosSubckt(`Q_SR4${suffix}`, secModel.subcktName, 7600, 400 + dy, secHasKelvin),
               wire(5600, 1400 + dy, 5300, 1400 + dy, gsr1),
               netLabel(5300, 1400 + dy, gsr1),
               wire(5600, 400 + dy, 5300, 400 + dy, gsr2),
@@ -1393,6 +1464,18 @@ function buildDcDcPowerStageLines(
               netLabel(7100, 1400 + dy, gsr3),
               wire(7400, 400 + dy, 7100, 400 + dy, gsr4),
               netLabel(7100, 400 + dy, gsr4),
+              ...(secHasKelvin
+                ? [
+                    wire(5700, 1200 + dy, 5300, 1200 + dy, skSr1),
+                    netLabel(5300, 1200 + dy, skSr1),
+                    wire(5700, 200 + dy, 5300, 200 + dy, skSr2),
+                    netLabel(5300, 200 + dy, skSr2),
+                    wire(7500, 1200 + dy, 7100, 1200 + dy, skSr3),
+                    netLabel(7100, 1200 + dy, skSr3),
+                    wire(7500, 200 + dy, 7100, 200 + dy, skSr4),
+                    netLabel(7100, 200 + dy, skSr4),
+                  ]
+                : []),
             ]
           : [
               ...qsymDiodeSubckt(`D_SR1${suffix}`, secModel.subcktName, 5800, 1400 + dy, 0),
@@ -1553,6 +1636,13 @@ function buildDcDcQsch(
     ...stage.lines,
   ];
 
+  const useKelvinPri = priModel.hasKelvinPin && state.kelvinSourcePri !== false;
+  const sk1 = useKelvinPri ? 'sk1' : 'sw_a';
+  const sk2 = useKelvinPri ? 'sk2' : 'GND';
+  const sk3 = useKelvinPri ? 'sk3' : 'sw_b';
+  const sk4 = useKelvinPri ? 'sk4' : 'GND';
+  const secHasKelvin = useSrMosfet && secModel.hasKelvinPin;
+
   // --- ZONE 5A: ISOLATED GATE DRIVERS & TOPOLOGY-EXACT CONTROL MODULATOR ---
   if (res.isLLC) {
     // LLC Resonant: Variable-Frequency PFM VCO (50% duty complementary legs, NOT PSFB phase shift)
@@ -1576,8 +1666,8 @@ function buildDcDcQsch(
       ),
       wire(-5200, -1200, -5200, -1000, 'g1'),
       netLabel(-5200, -1000, 'g1'),
-      wire(-5200, -1600, -5200, -1800, 'sw_a'),
-      netLabel(-5200, -1800, 'sw_a'),
+      wire(-5200, -1600, -5200, -1800, sk1),
+      netLabel(-5200, -1800, sk1),
 
       ...qsymBv(
         'B_G2',
@@ -1588,8 +1678,8 @@ function buildDcDcQsch(
       ),
       wire(-1200, -1200, -1200, -1000, 'g2'),
       netLabel(-1200, -1000, 'g2'),
-      wire(-1200, -1600, -1200, -1800, 'GND'),
-      netLabel(-1200, -1800, 'GND')
+      wire(-1200, -1600, -1200, -1800, sk2),
+      netLabel(-1200, -1800, sk2)
     );
 
     if (state.topology === 'llc-fb') {
@@ -1603,8 +1693,8 @@ function buildDcDcQsch(
         ),
         wire(-5200, -2500, -5200, -2300, 'g3'),
         netLabel(-5200, -2300, 'g3'),
-        wire(-5200, -2900, -5200, -3100, 'sw_b'),
-        netLabel(-5200, -3100, 'sw_b'),
+        wire(-5200, -2900, -5200, -3100, sk3),
+        netLabel(-5200, -3100, sk3),
 
         ...qsymBv(
           'B_G4',
@@ -1615,11 +1705,11 @@ function buildDcDcQsch(
         ),
         wire(-1200, -2500, -1200, -2300, 'g4'),
         netLabel(-1200, -2300, 'g4'),
-        wire(-1200, -2900, -1200, -3100, 'GND'),
-        netLabel(-1200, -3100, 'GND')
+        wire(-1200, -2900, -1200, -3100, sk4),
+        netLabel(-1200, -3100, sk4)
       );
     }
-    lines.push(...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100));
+    lines.push(...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100, '', secHasKelvin));
   } else {
     // PSFB Phase-Shift PWM (1-Phase & 2-Phase Interleaved)
     const dCmdExpr =
@@ -1633,14 +1723,14 @@ function buildDcDcQsch(
       ...qsymV('V_G1', `PULSE(0 ${vgsDrv} 0 15n 15n {TON} {TSW})`, -5400, -1400, 0, false),
       wire(-5400, -1200, -5400, -1000, 'g1'),
       netLabel(-5400, -1000, 'g1'),
-      wire(-5400, -1600, -5400, -1800, 'sw_a'),
-      netLabel(-5400, -1800, 'sw_a'),
+      wire(-5400, -1600, -5400, -1800, sk1),
+      netLabel(-5400, -1800, sk1),
 
       ...qsymV('V_G2', `PULSE(0 ${vgsDrv} {THALF} 15n 15n {TON} {TSW})`, -1600, -1400, 0, false),
       wire(-1600, -1200, -1600, -1000, 'g2'),
       netLabel(-1600, -1000, 'g2'),
-      wire(-1600, -1600, -1600, -1800, 'GND'),
-      netLabel(-1600, -1800, 'GND'),
+      wire(-1600, -1600, -1600, -1800, sk2),
+      netLabel(-1600, -1800, sk2),
 
       ...qsymV('V_SAW', 'PULSE(0 1 0 {TSW-1n} 1n 0 {TSW})', -10600, -2700, 0, false),
       wire(-10600, -2500, -10600, -2300, 'saw_dc'),
@@ -1663,8 +1753,8 @@ function buildDcDcQsch(
       ),
       wire(-4600, -2500, -4600, -2300, 'g3'),
       netLabel(-4600, -2300, 'g3'),
-      wire(-4600, -2900, -4600, -3100, 'sw_b'),
-      netLabel(-4600, -3100, 'sw_b'),
+      wire(-4600, -2900, -4600, -3100, sk3),
+      netLabel(-4600, -3100, sk3),
 
       ...qsymBv(
         'B_G4',
@@ -1675,12 +1765,16 @@ function buildDcDcQsch(
       ),
       wire(-800, -2500, -800, -2300, 'g4'),
       netLabel(-800, -2300, 'g4'),
-      wire(-800, -2900, -800, -3100, 'GND'),
-      netLabel(-800, -3100, 'GND'),
-      ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100)
+      wire(-800, -2900, -800, -3100, sk4),
+      netLabel(-800, -3100, sk4),
+      ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100, '', secHasKelvin)
     );
 
     if (state.topology === 'psfb-2ph') {
+      const sk1_2 = useKelvinPri ? 'sk1_2' : 'sw_a_2';
+      const sk2_2 = useKelvinPri ? 'sk2_2' : 'GND';
+      const sk3_2 = useKelvinPri ? 'sk3_2' : 'sw_b_2';
+      const sk4_2 = useKelvinPri ? 'sk4_2' : 'GND';
       // Phase-2 90-deg interleaved gate drivers
       lines.push(
         ...qsymV('V_SAW2', 'PULSE(0 1 {0.25*TSW} {TSW-1n} 1n 0 {TSW})', -10600, -5500, 0, false),
@@ -1692,14 +1786,14 @@ function buildDcDcQsch(
         ...qsymV('V_G1_2', `PULSE(0 ${vgsDrv} {0.25*TSW} 15n 15n {TON} {TSW})`, -8400, -5500, 0, false),
         wire(-8400, -5300, -8400, -5100, 'g1_2'),
         netLabel(-8400, -5100, 'g1_2'),
-        wire(-8400, -5700, -8400, -5900, 'sw_a_2'),
-        netLabel(-8400, -5900, 'sw_a_2'),
+        wire(-8400, -5700, -8400, -5900, sk1_2),
+        netLabel(-8400, -5900, sk1_2),
 
         ...qsymV('V_G2_2', `PULSE(0 ${vgsDrv} {0.75*TSW} 15n 15n {TON} {TSW})`, -6400, -5500, 0, false),
         wire(-6400, -5300, -6400, -5100, 'g2_2'),
         netLabel(-6400, -5100, 'g2_2'),
-        wire(-6400, -5700, -6400, -5900, 'GND'),
-        netLabel(-6400, -5900, 'GND'),
+        wire(-6400, -5700, -6400, -5900, sk2_2),
+        netLabel(-6400, -5900, sk2_2),
 
         ...qsymBv(
           'B_G3_2',
@@ -1710,8 +1804,8 @@ function buildDcDcQsch(
         ),
         wire(-4200, -5300, -4200, -5100, 'g3_2'),
         netLabel(-4200, -5100, 'g3_2'),
-        wire(-4200, -5700, -4200, -5900, 'sw_b_2'),
-        netLabel(-4200, -5900, 'sw_b_2'),
+        wire(-4200, -5700, -4200, -5900, sk3_2),
+        netLabel(-4200, -5900, sk3_2),
 
         ...qsymBv(
           'B_G4_2',
@@ -1722,9 +1816,9 @@ function buildDcDcQsch(
         ),
         wire(-400, -5300, -400, -5100, 'g4_2'),
         netLabel(-400, -5100, 'g4_2'),
-        wire(-400, -5700, -400, -5900, 'GND'),
-        netLabel(-400, -5900, 'GND'),
-        ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -6800, '_2')
+        wire(-400, -5700, -400, -5900, sk4_2),
+        netLabel(-400, -5900, sk4_2),
+        ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -6800, '_2', secHasKelvin)
       );
     }
   }
@@ -1875,6 +1969,12 @@ function buildDcDcCblockQsch(
   const stage = buildDcDcPowerStageLines(state, res, priModel, secModel, useSrMosfet, overrides);
   const hasPriDiodeClamp = !res.isLLC && state.clampVariant === 'pri-diode-clamp';
   const hasSecRcdClamp = isSecRcdClampActive(state);
+  const useKelvinPri = priModel.hasKelvinPin && state.kelvinSourcePri !== false;
+  const sk1 = useKelvinPri ? 'sk1' : 'sw_a';
+  const sk2 = useKelvinPri ? 'sk2' : 'GND';
+  const sk3 = useKelvinPri ? 'sk3' : 'sw_b';
+  const sk4 = useKelvinPri ? 'sk4' : 'GND';
+  const secHasKelvin = useSrMosfet && secModel.hasKelvinPin;
 
   const lines: string[] = [
     '«schematic',
@@ -1941,14 +2041,14 @@ function buildDcDcCblockQsch(
     ...qsymBv('B_G1', 'V=V(pwm_a_hi)', 200, -1500),
     wire(200, -1300, 200, -1100, 'g1'),
     netLabel(200, -1100, 'g1'),
-    wire(200, -1700, 200, -1900, 'sw_a'),
-    netLabel(200, -1900, 'sw_a'),
+    wire(200, -1700, 200, -1900, sk1),
+    netLabel(200, -1900, sk1),
 
     ...qsymBv('B_G2', 'V=V(pwm_a_lo)', 200, -2600),
     wire(200, -2400, 200, -2200, 'g2'),
     netLabel(200, -2200, 'g2'),
-    wire(200, -2800, 200, -3000, 'GND'),
-    netLabel(200, -3000, 'GND'),
+    wire(200, -2800, 200, -3000, sk2),
+    netLabel(200, -3000, sk2),
   ];
 
   if (state.topology !== 'llc-hb') {
@@ -1956,21 +2056,46 @@ function buildDcDcCblockQsch(
       ...qsymBv('B_G3', 'V=V(pwm_b_hi)', 1800, -1500),
       wire(1800, -1300, 1800, -1100, 'g3'),
       netLabel(1800, -1100, 'g3'),
-      wire(1800, -1700, 1800, -1900, 'sw_b'),
-      netLabel(1800, -1900, 'sw_b'),
+      wire(1800, -1700, 1800, -1900, sk3),
+      netLabel(1800, -1900, sk3),
 
       ...qsymBv('B_G4', 'V=V(pwm_b_lo)', 1800, -2600),
       wire(1800, -2400, 1800, -2200, 'g4'),
       netLabel(1800, -2200, 'g4'),
-      wire(1800, -2800, 1800, -3000, 'GND'),
-      netLabel(1800, -3000, 'GND')
+      wire(1800, -2800, 1800, -3000, sk4),
+      netLabel(1800, -3000, sk4)
     );
   }
 
   lines.push(
-    ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100),
+    ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100, '', secHasKelvin),
     ...(state.topology === 'psfb-2ph'
-      ? buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -5400, '_2')
+      ? [
+          ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -5400, '_2', secHasKelvin),
+          ...qsymBv('B_G1_2', 'V=V(pwm_a_hi)', 1200, -5400),
+          wire(1200, -5200, 1200, -5000, 'g1_2'),
+          netLabel(1200, -5000, 'g1_2'),
+          wire(1200, -5600, 1200, -5800, useKelvinPri ? 'sk1_2' : 'sw_a_2'),
+          netLabel(1200, -5800, useKelvinPri ? 'sk1_2' : 'sw_a_2'),
+
+          ...qsymBv('B_G2_2', 'V=V(pwm_a_lo)', 1200, -6500),
+          wire(1200, -6300, 1200, -6100, 'g2_2'),
+          netLabel(1200, -6100, 'g2_2'),
+          wire(1200, -6700, 1200, -6900, useKelvinPri ? 'sk2_2' : 'GND'),
+          netLabel(1200, -6900, useKelvinPri ? 'sk2_2' : 'GND'),
+
+          ...qsymBv('B_G3_2', 'V=V(pwm_b_hi)', 2800, -5400),
+          wire(2800, -5200, 2800, -5000, 'g3_2'),
+          netLabel(2800, -5000, 'g3_2'),
+          wire(2800, -5600, 2800, -5800, useKelvinPri ? 'sk3_2' : 'sw_b_2'),
+          netLabel(2800, -5800, useKelvinPri ? 'sk3_2' : 'sw_b_2'),
+
+          ...qsymBv('B_G4_2', 'V=V(pwm_b_lo)', 2800, -6500),
+          wire(2800, -6300, 2800, -6100, 'g4_2'),
+          netLabel(2800, -6100, 'g4_2'),
+          wire(2800, -6700, 2800, -6900, useKelvinPri ? 'sk4_2' : 'GND'),
+          netLabel(2800, -6900, useKelvinPri ? 'sk4_2' : 'GND'),
+        ]
       : []),
     directiveText(3800, -1200, '.lib voltcraft_models.lib', 1),
     ...(hasPriDiodeClamp
@@ -2033,7 +2158,8 @@ function buildAcDcPowerStageLines(
   swModel: ReturnType<typeof generateManufacturerMosfetSubckt>,
   boostDiode: ReturnType<typeof generatePfcBoostDiodeSubckt>,
   lfSyncModel?: ReturnType<typeof generatePfcLfSyncMosfetSubckt>,
-  overrides?: QspiceDesignOverrides
+  overrides?: QspiceDesignOverrides,
+  dedicatedLowSideKelvin = true
 ): { lines: string[]; lastCdcX: number; rloadX: number; topY: number } {
   const passives = resolveEffectiveAcDcPassives(
     state,
@@ -2047,6 +2173,10 @@ function buildAcDcPowerStageLines(
   const prechargeR_Ohm = state.prechargeR_Ohm ?? 22;
   const isTotemPole = state.topology === '1ph-totem-pfc' || state.topology === '2ph-interleaved-totem';
   const isDualBoost = state.topology === 'dual-boost-bridgeless';
+  const swHasKelvin = swModel.hasKelvinPin;
+  const lfHasKelvin = lfSyncModel ? lfSyncModel.hasKelvinPin : swModel.hasKelvinPin;
+  const lowSideSk1 = dedicatedLowSideKelvin ? 'sk_pfc1' : 'GND';
+  const lowSideSk2 = dedicatedLowSideKelvin ? 'sk_pfc2' : 'GND';
 
   const lines: string[] = [
     // --- ZONE 1: AC MAINS & FULL EMI FILTER (L_DM, C_X, L_CM, C_Y1, C_Y2, R_PRE) ---
@@ -2098,12 +2228,20 @@ function buildAcDcPowerStageLines(
     const lfSub = lfSyncModel?.subcktName ?? swModel.subcktName;
     lines.push(
       wire(-2600, 400, -500, 400, 'ac_n'),
-      ...qsymNmosSubckt('Q_LF_HI', lfSub, -600, 1500),
-      ...qsymNmosSubckt('Q_LF_LO', lfSub, -600, 300),
+      ...qsymNmosSubckt('Q_LF_HI', lfSub, -600, 1500, lfHasKelvin),
+      ...qsymNmosSubckt('Q_LF_LO', lfSub, -600, 300, lfHasKelvin),
       wire(-800, 1500, -1000, 1500, 'glf_hi'),
       netLabel(-1000, 1500, 'glf_hi'),
       wire(-800, 300, -1000, 300, 'glf_lo'),
       netLabel(-1000, 300, 'glf_lo'),
+      ...(lfHasKelvin
+        ? [
+            wire(-700, 1300, -1000, 1300, 'sk_lf_hi'),
+            netLabel(-1000, 1300, 'sk_lf_hi'),
+            wire(-700, 100, -1000, 100, 'sk_lf_lo'),
+            netLabel(-1000, 100, 'sk_lf_lo'),
+          ]
+        : []),
       wire(-500, 1700, -500, 1900, 'v_dc'),
       netLabel(-500, 1900, 'v_dc'),
       wire(-500, 1300, -500, 500, 'ac_n'),
@@ -2115,8 +2253,8 @@ function buildAcDcPowerStageLines(
       netLabel(600, 1700, 'ac_bus'),
       wire(600, 1700, 800, 1700, 'ac_bus'),
       ...qsymL('L_PFC1', `${passives.Lpfc_uH.toFixed(1)}u`, 1000, 1700, 2, false, `Rser=${lpfcRser}`),
-      ...qsymNmosSubckt('Q_PFC1_HS', swModel.subcktName, 1700, 2200),
-      ...qsymNmosSubckt('Q_PFC1', swModel.subcktName, 1700, 800),
+      ...qsymNmosSubckt('Q_PFC1_HS', swModel.subcktName, 1700, 2200, swHasKelvin),
+      ...qsymNmosSubckt('Q_PFC1', swModel.subcktName, 1700, 800, swHasKelvin),
       wire(1200, 1700, 1800, 1700, 'sw1'),
       wire(1800, 2000, 1800, 1000, 'sw1'),
       netLabel(1500, 1700, 'sw1'),
@@ -2124,6 +2262,14 @@ function buildAcDcPowerStageLines(
       netLabel(1300, 2200, 'gpfc1_hs'),
       wire(1500, 800, 1300, 800, 'gpfc1'),
       netLabel(1300, 800, 'gpfc1'),
+      ...(swHasKelvin
+        ? [
+            wire(1600, 2000, 1300, 2000, 'sk_pfc1_hs'),
+            netLabel(1300, 2000, 'sk_pfc1_hs'),
+            wire(1600, 600, 1300, 600, lowSideSk1),
+            netLabel(1300, 600, lowSideSk1),
+          ]
+        : []),
       wire(1800, 600, 1800, 0, 'GND'),
       wire(1800, 2400, 1800, 2600, 'v_dc'),
       wire(1800, 2600, 5200, 2600, 'v_dc'),
@@ -2135,8 +2281,8 @@ function buildAcDcPowerStageLines(
         netLabel(2600, 1700, 'ac_bus'),
         wire(2600, 1700, 2900, 1700, 'ac_bus'),
         ...qsymL('L_PFC2', `${passives.Lpfc_uH.toFixed(1)}u`, 3100, 1700, 2, false, `Rser=${lpfcRser}`),
-        ...qsymNmosSubckt('Q_PFC2_HS', swModel.subcktName, 3700, 2200),
-        ...qsymNmosSubckt('Q_PFC2', swModel.subcktName, 3700, 800),
+        ...qsymNmosSubckt('Q_PFC2_HS', swModel.subcktName, 3700, 2200, swHasKelvin),
+        ...qsymNmosSubckt('Q_PFC2', swModel.subcktName, 3700, 800, swHasKelvin),
         wire(3300, 1700, 3800, 1700, 'sw2'),
         wire(3800, 2000, 3800, 1000, 'sw2'),
         netLabel(3550, 1700, 'sw2'),
@@ -2144,6 +2290,14 @@ function buildAcDcPowerStageLines(
         netLabel(3300, 2200, 'gpfc2_hs'),
         wire(3500, 800, 3300, 800, 'gpfc2'),
         netLabel(3300, 800, 'gpfc2'),
+        ...(swHasKelvin
+          ? [
+              wire(3600, 2000, 3300, 2000, 'sk_pfc2_hs'),
+              netLabel(3300, 2000, 'sk_pfc2_hs'),
+              wire(3600, 600, 3300, 600, lowSideSk2),
+              netLabel(3300, 600, lowSideSk2),
+            ]
+          : []),
         wire(3800, 600, 3800, 0, 'GND'),
         wire(3800, 2400, 3800, 2600, 'v_dc')
       );
@@ -2167,7 +2321,7 @@ function buildAcDcPowerStageLines(
       wire(-1000, 1200, -1000, 1700, 'ac_bus'),
       wire(-1000, 1700, 800, 1700, 'ac_bus'),
       ...qsymL('L_PFC1', `${passives.Lpfc_uH.toFixed(1)}u`, 1000, 1700, 2, false, `Rser=${lpfcRser}`),
-      ...qsymNmosSubckt('Q_PFC1', swModel.subcktName, 1700, 800),
+      ...qsymNmosSubckt('Q_PFC1', swModel.subcktName, 1700, 800, swHasKelvin),
       ...qsymDiodeSubckt('D_B1', boostDiode.subcktName, 2700, 1700, 6),
       wire(1200, 1700, 1800, 1700, 'sw1'),
       wire(1800, 1700, 1800, 1000, 'sw1'),
@@ -2176,13 +2330,19 @@ function buildAcDcPowerStageLines(
       wire(1800, 600, 1800, 0, 'GND'),
       wire(1500, 800, 1300, 800, 'gpfc1'),
       netLabel(1300, 800, 'gpfc1'),
+      ...(swHasKelvin
+        ? [
+            wire(1600, 600, 1300, 600, lowSideSk1),
+            netLabel(1300, 600, lowSideSk1),
+          ]
+        : []),
       wire(2900, 1700, 5200, 1700, 'v_dc'),
 
       // Negative/Line-B Boost Leg fed from ac_n
       netLabel(2600, 2300, 'ac_n'),
       wire(2600, 2300, 2900, 2300, 'ac_n'),
       ...qsymL('L_PFC2', `${passives.Lpfc_uH.toFixed(1)}u`, 3100, 2300, 2, false, `Rser=${lpfcRser}`),
-      ...qsymNmosSubckt('Q_PFC2', swModel.subcktName, 3700, 800),
+      ...qsymNmosSubckt('Q_PFC2', swModel.subcktName, 3700, 800, swHasKelvin),
       ...qsymDiodeSubckt('D_B2', boostDiode.subcktName, 4500, 2300, 6),
       wire(3300, 2300, 3800, 2300, 'sw2'),
       wire(3800, 2300, 3800, 1000, 'sw2'),
@@ -2191,6 +2351,12 @@ function buildAcDcPowerStageLines(
       wire(3800, 600, 3800, 0, 'GND'),
       wire(3500, 800, 3300, 800, 'gpfc2'),
       netLabel(3300, 800, 'gpfc2'),
+      ...(swHasKelvin
+        ? [
+            wire(3600, 600, 3300, 600, lowSideSk2),
+            netLabel(3300, 600, lowSideSk2),
+          ]
+        : []),
       wire(4700, 2300, 5200, 2300, 'v_dc'),
       wire(5200, 2300, 5200, 1700, 'v_dc')
     );
@@ -2215,7 +2381,7 @@ function buildAcDcPowerStageLines(
       netLabel(400, 1700, 'v_rect'),
 
       ...qsymL('L_PFC1', `${passives.Lpfc_uH.toFixed(1)}u`, 1000, 1700, 2, false, `Rser=${lpfcRser}`),
-      ...qsymNmosSubckt('Q_PFC1', swModel.subcktName, 1700, 800),
+      ...qsymNmosSubckt('Q_PFC1', swModel.subcktName, 1700, 800, swHasKelvin),
       ...qsymDiodeSubckt('D_B1', boostDiode.subcktName, 2700, 1700, 6),
       wire(1200, 1700, 1800, 1700, 'sw1'),
       wire(1800, 1700, 1800, 1000, 'sw1'),
@@ -2224,6 +2390,12 @@ function buildAcDcPowerStageLines(
       wire(1800, 600, 1800, 0, 'GND'),
       wire(1500, 800, 1300, 800, 'gpfc1'),
       netLabel(1300, 800, 'gpfc1'),
+      ...(swHasKelvin
+        ? [
+            wire(1600, 600, 1300, 600, lowSideSk1),
+            netLabel(1300, 600, lowSideSk1),
+          ]
+        : []),
       wire(2900, 1700, 5200, 1700, 'v_dc')
     );
 
@@ -2232,7 +2404,7 @@ function buildAcDcPowerStageLines(
         netLabel(2600, 2300, 'v_rect'),
         wire(2600, 2300, 2900, 2300, 'v_rect'),
         ...qsymL('L_PFC2', `${passives.Lpfc_uH.toFixed(1)}u`, 3100, 2300, 2, false, `Rser=${lpfcRser}`),
-        ...qsymNmosSubckt('Q_PFC2', swModel.subcktName, 3700, 800),
+        ...qsymNmosSubckt('Q_PFC2', swModel.subcktName, 3700, 800, swHasKelvin),
         ...qsymDiodeSubckt('D_B2', boostDiode.subcktName, 4500, 2300, 6),
         wire(3300, 2300, 3800, 2300, 'sw2'),
         wire(3800, 2300, 3800, 1000, 'sw2'),
@@ -2241,6 +2413,12 @@ function buildAcDcPowerStageLines(
         wire(3800, 600, 3800, 0, 'GND'),
         wire(3500, 800, 3300, 800, 'gpfc2'),
         netLabel(3300, 800, 'gpfc2'),
+        ...(swHasKelvin
+          ? [
+              wire(3600, 600, 3300, 600, lowSideSk2),
+              netLabel(3300, 600, lowSideSk2),
+            ]
+          : []),
         wire(4700, 2300, 5200, 2300, 'v_dc'),
         wire(5200, 2300, 5200, 1700, 'v_dc')
       );
@@ -2350,6 +2528,15 @@ function buildAcDcQsch(
     ? `V=limit(if(V(ac_bus)>=V(ac_n),1-abs(V(v_rect))/max(80,V(v_dc)),abs(V(v_rect))/max(80,V(v_dc)))+${kpI}*(V(i_ref)-${iLFeedback}),0.03,0.97)`
     : `V=limit(1-abs(V(v_rect))/max(80,V(v_dc))+${kpI}*(V(i_ref)-${iLFeedback}),0.04,0.92)`;
 
+  const swHasKelvin = swModel.hasKelvinPin;
+  const lfHasKelvin = lfSyncModel ? lfSyncModel.hasKelvinPin : swModel.hasKelvinPin;
+  const skPfc1 = swHasKelvin ? 'sk_pfc1' : 'GND';
+  const skPfc1Hs = swHasKelvin ? 'sk_pfc1_hs' : 'sw1';
+  const skPfc2 = swHasKelvin ? 'sk_pfc2' : 'GND';
+  const skPfc2Hs = swHasKelvin ? 'sk_pfc2_hs' : 'sw2';
+  const skLfHi = lfHasKelvin ? 'sk_lf_hi' : 'ac_n';
+  const skLfLo = lfHasKelvin ? 'sk_lf_lo' : 'GND';
+
   lines.push(
     // --- ZONE 5: DESIGNED PFC OUTER/INNER LOOP & GATE DRIVERS ---
     ...qsymBv(
@@ -2379,8 +2566,8 @@ function buildAcDcQsch(
     ...qsymBv('B_PWM1', 'V=12*0.5*(1+tanh(200*(V(d_cmd)-V(saw1))))', 3000, -1400, false),
     wire(3000, -1200, 3000, -1000, 'gpfc1'),
     netLabel(3000, -1000, 'gpfc1'),
-    wire(3000, -1600, 3000, -1800, 'GND'),
-    netLabel(3000, -1800, 'GND')
+    wire(3000, -1600, 3000, -1800, skPfc1),
+    netLabel(3000, -1800, skPfc1)
   );
 
   if (isTotemPole) {
@@ -2388,20 +2575,20 @@ function buildAcDcQsch(
       ...qsymBv('B_PWM1_HS', 'V=12-V(gpfc1)', 1400, -1400, false),
       wire(1400, -1200, 1400, -1000, 'gpfc1_hs'),
       netLabel(1400, -1000, 'gpfc1_hs'),
-      wire(1400, -1600, 1400, -1800, 'sw1'),
-      netLabel(1400, -1800, 'sw1'),
+      wire(1400, -1600, 1400, -1800, skPfc1Hs),
+      netLabel(1400, -1800, skPfc1Hs),
 
       ...qsymBv('B_LF_HI', 'V=12*0.5*(1+tanh(100*(V(ac_n)-V(ac_bus))))', -6600, -2700, false),
       wire(-6600, -2500, -6600, -2300, 'glf_hi'),
       netLabel(-6600, -2300, 'glf_hi'),
-      wire(-6600, -2900, -6600, -3100, 'ac_n'),
-      netLabel(-6600, -3100, 'ac_n'),
+      wire(-6600, -2900, -6600, -3100, skLfHi),
+      netLabel(-6600, -3100, skLfHi),
 
       ...qsymBv('B_LF_LO', 'V=12*0.5*(1+tanh(100*(V(ac_bus)-V(ac_n))))', -4600, -2700, false),
       wire(-4600, -2500, -4600, -2300, 'glf_lo'),
       netLabel(-4600, -2300, 'glf_lo'),
-      wire(-4600, -2900, -4600, -3100, 'GND'),
-      netLabel(-4600, -3100, 'GND')
+      wire(-4600, -2900, -4600, -3100, skLfLo),
+      netLabel(-4600, -3100, skLfLo)
     );
   }
 
@@ -2416,16 +2603,16 @@ function buildAcDcQsch(
       ...qsymBv('B_PWM2', 'V=12*0.5*(1+tanh(200*(V(d_cmd)-V(saw2))))', 3000, -2700, false),
       wire(3000, -2500, 3000, -2300, 'gpfc2'),
       netLabel(3000, -2300, 'gpfc2'),
-      wire(3000, -2900, 3000, -3100, 'GND'),
-      netLabel(3000, -3100, 'GND')
+      wire(3000, -2900, 3000, -3100, skPfc2),
+      netLabel(3000, -3100, skPfc2)
     );
     if (isTotemPole) {
       lines.push(
         ...qsymBv('B_PWM2_HS', 'V=12-V(gpfc2)', 1400, -2700, false),
         wire(1400, -2500, 1400, -2300, 'gpfc2_hs'),
         netLabel(1400, -2300, 'gpfc2_hs'),
-        wire(1400, -2900, 1400, -3100, 'sw2'),
-        netLabel(1400, -3100, 'sw2')
+        wire(1400, -2900, 1400, -3100, skPfc2Hs),
+        netLabel(1400, -3100, skPfc2Hs)
       );
     }
   }
@@ -2469,7 +2656,13 @@ function buildAcDcCblockQsch(
   const boostDiode = generatePfcBoostDiodeSubckt(state.Vdc_bus_V);
   const isTotemPole = state.topology === '1ph-totem-pfc' || state.topology === '2ph-interleaved-totem';
   const lfSyncModel = isTotemPole ? generatePfcLfSyncMosfetSubckt(state.Vdc_bus_V) : undefined;
-  const stage = buildAcDcPowerStageLines(state, res, swModel, boostDiode, lfSyncModel, overrides);
+  const stage = buildAcDcPowerStageLines(state, res, swModel, boostDiode, lfSyncModel, overrides, false);
+  const swHasKelvin = swModel.hasKelvinPin;
+  const lfHasKelvin = lfSyncModel ? lfSyncModel.hasKelvinPin : swModel.hasKelvinPin;
+  const skPfc1Hs = swHasKelvin ? 'sk_pfc1_hs' : 'sw1';
+  const skPfc2Hs = swHasKelvin ? 'sk_pfc2_hs' : 'sw2';
+  const skLfHi = lfHasKelvin ? 'sk_lf_hi' : 'ac_n';
+  const skLfLo = lfHasKelvin ? 'sk_lf_lo' : 'GND';
 
   const lines: string[] = [
     '«schematic',
@@ -2528,28 +2721,28 @@ function buildAcDcCblockQsch(
       ...qsymBv('B_PWM1_HS', 'V=12-V(gpfc1)', -400, -1400, false),
       wire(-400, -1200, -400, -1000, 'gpfc1_hs'),
       netLabel(-400, -1000, 'gpfc1_hs'),
-      wire(-400, -1600, -400, -1800, 'sw1'),
-      netLabel(-400, -1800, 'sw1'),
+      wire(-400, -1600, -400, -1800, skPfc1Hs),
+      netLabel(-400, -1800, skPfc1Hs),
 
       ...qsymBv('B_LF_HI', 'V=12*0.5*(1+tanh(100*(V(ac_n)-V(ac_bus))))', -5200, -3000, false),
       wire(-5200, -2800, -5200, -2600, 'glf_hi'),
       netLabel(-5200, -2600, 'glf_hi'),
-      wire(-5200, -3200, -5200, -3400, 'ac_n'),
-      netLabel(-5200, -3400, 'ac_n'),
+      wire(-5200, -3200, -5200, -3400, skLfHi),
+      netLabel(-5200, -3400, skLfHi),
 
       ...qsymBv('B_LF_LO', 'V=12*0.5*(1+tanh(100*(V(ac_bus)-V(ac_n))))', -3600, -3000, false),
       wire(-3600, -2800, -3600, -2600, 'glf_lo'),
       netLabel(-3600, -2600, 'glf_lo'),
-      wire(-3600, -3200, -3600, -3400, 'GND'),
-      netLabel(-3600, -3400, 'GND')
+      wire(-3600, -3200, -3600, -3400, skLfLo),
+      netLabel(-3600, -3400, skLfLo)
     );
     if (res.nPhases === 2) {
       lines.push(
         ...qsymBv('B_PWM2_HS', 'V=12-V(gpfc2)', -400, -2700, false),
         wire(-400, -2500, -400, -2300, 'gpfc2_hs'),
         netLabel(-400, -2300, 'gpfc2_hs'),
-        wire(-400, -2900, -400, -3100, 'sw2'),
-        netLabel(-400, -3100, 'sw2')
+        wire(-400, -2900, -400, -3100, skPfc2Hs),
+        netLabel(-400, -3100, skPfc2Hs)
       );
     }
   }
