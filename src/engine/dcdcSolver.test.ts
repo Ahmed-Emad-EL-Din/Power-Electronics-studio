@@ -1893,9 +1893,9 @@ test('QSPICE & SPICE .cir faithfully represent every topology, clamp, gate-drive
   assert.deepEqual(findQspiceComponentOverlaps(otaBundle.qschContent), []);
   assert.deepEqual(findQspiceWirePinCollisions(otaBundle.qschContent), []);
   assert.deepEqual(findQspiceUnnamedWireNets(otaBundle.qschContent), []);
-  assert.ok(otaBundle.qschContent.includes('D_CLMP1') && otaBundle.qschContent.includes('D_CLMP_FAST'));
+  assert.ok(otaBundle.qschContent.includes('D_CLMP1') && otaBundle.qschContent.includes(otaRes.priClampDiode.mpn));
   assert.ok(otaBundle.qschContent.includes('"1.25"') && otaBundle.qschContent.includes('C_COMP2'));
-  assert.ok(otaBundle.cirContent.includes('D_CLMP1') && cdrRes.isLLC === false);
+  assert.ok(otaBundle.cirContent.includes('D_CLMP1') && otaBundle.cirContent.includes(otaRes.priClampDiode.mpn) && cdrRes.isLLC === false);
 
   // 3. LLC Full-Bridge + Half-Bridge: Closed-loop PFM VCO (NO PSFB B_DCMD phase shift!)
   const llcFbState = DCDC_PRESETS.find((p) => p.id === 'llc-3kw-sr-ct-charge')!.state;
@@ -2084,13 +2084,14 @@ test('Secondary Coil RCD Clamp (sec-rcd-clamp) & secSnubberEnabled gating across
     const ascNoSnub = generateDcDcLtspiceAsc(rcdState, rcdRes);
     const plecsNoSnub = generateDcDcPlecsBundle(rcdState, rcdRes);
 
-    // RCD clamp components present across all 4 exporters
+    // RCD clamp components & exact manufacturer diode MPN/.MODEL present across all 4 exporters
     const expectedDiode = txType === 'full-bridge' ? 'D_RCD' : 'D_RCD1';
-    assert.ok(cirNoSnub.includes(expectedDiode) && cirNoSnub.includes('R_RCD') && cirNoSnub.includes('C_RCD') && cirNoSnub.includes('D_RCD_MODEL'));
-    assert.ok(qspNoSnub.qschContent.includes(expectedDiode) && qspNoSnub.qschContent.includes('R_RCD') && qspNoSnub.qschContent.includes('C_RCD') && qspNoSnub.qschContent.includes('D_RCD_FAST'));
-    assert.ok(qspNoSnub.libContent.includes('D_RCD_FAST'));
-    assert.ok(ascNoSnub.includes(expectedDiode) && ascNoSnub.includes('R_RCD') && ascNoSnub.includes('C_RCD') && ascNoSnub.includes('D_RCD_FAST'));
-    assert.ok(plecsNoSnub.plecsText.includes('D_RCD') && plecsNoSnub.plecsText.includes('R_RCD') && plecsNoSnub.plecsText.includes('C_RCD'));
+    const rcdMpn = rcdRes.secRcdDiode.mpn;
+    assert.ok(cirNoSnub.includes(expectedDiode) && cirNoSnub.includes('R_RCD') && cirNoSnub.includes('C_RCD') && cirNoSnub.includes(`.MODEL ${rcdMpn}`));
+    assert.ok(qspNoSnub.qschContent.includes(expectedDiode) && qspNoSnub.qschContent.includes('R_RCD') && qspNoSnub.qschContent.includes('C_RCD') && qspNoSnub.qschContent.includes(`.MODEL ${rcdMpn}`));
+    assert.ok(qspNoSnub.libContent.includes(`.MODEL ${rcdMpn}`));
+    assert.ok(ascNoSnub.includes(expectedDiode) && ascNoSnub.includes('R_RCD') && ascNoSnub.includes('C_RCD') && ascNoSnub.includes(`.MODEL ${rcdMpn}`));
+    assert.ok(plecsNoSnub.plecsText.includes('D_RCD') && plecsNoSnub.plecsText.includes('R_RCD') && plecsNoSnub.plecsText.includes('C_RCD') && plecsNoSnub.plecsText.includes(rcdMpn));
 
     // Secondary RC snubber omitted when secSnubberEnabled === false & clampVariant !== 'rc-snubber'
     assert.ok(!cirNoSnub.includes('R_SNUB'), `SPICE omits R_SNUB when secSnubberEnabled=false (${txType})`);
@@ -2189,7 +2190,7 @@ test('Official Infineon L0 SPICE models, 25C Rds(on) calibration, 4-pin Kelvin w
   const cirKelvinOn = generateDcDcSpiceNetlist({ ...baseDc, kelvinSourcePri: true }, resBaseDc);
   assert.ok(cirKelvinOn.includes('XQ1 vin_pos g_q1 sw_a sk_q1 IMZA65R027M1H'));
   assert.ok(cirKelvinOn.includes('V_G1 g_q1_drv sk_q1'));
-  assert.ok(cirKelvinOn.includes('R_G1 g_q1_drv g_q1 3.3'));
+  assert.ok(cirKelvinOn.includes('R_G1 g_q1_drv g_q1 4.7'));
   assert.ok(cirKelvinOn.includes('V_G3 g_q3_drv sk_q3'));
 
   const cirKelvinOff = generateDcDcSpiceNetlist({ ...baseDc, kelvinSourcePri: false }, resBaseDc);
@@ -2273,12 +2274,15 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
 
     assert.ok(qsp.qschContent.includes('R_G1') && qsp.qschContent.includes('R_G2'), `${preset.id} .qsch has external series R_G1/R_G2`);
     assert.ok(qsp.cblockQschContent.includes('R_G1') && qsp.cblockQschContent.includes('R_G2'), `${preset.id} _cblock.qsch has external series R_G1/R_G2`);
-    assert.ok(qsp.qschContent.includes('cshunt=1e-13 method=gear trtol=7'), `${preset.id} .qsch enables external cshunt + gear + trtol`);
-    assert.ok(cir.includes('R_G1 g_q1_drv g_q1 3.3'), `${preset.id} .cir has external series R_G1`);
-    assert.ok(cir.includes('cshunt=1e-13 method=gear trtol=7'), `${preset.id} .cir enables external cshunt + gear + trtol`);
+    assert.ok(qsp.qschContent.includes('reltol=2m vntol=1m abstol=1e-8 gmin=1e-12 cshunt=5e-13 method=gear trtol=7'), `${preset.id} .qsch enables external cshunt + gear + trtol`);
+    assert.ok(qsp.cblockQschContent.includes('reltol=2m vntol=1m abstol=1e-8 gmin=1e-12 cshunt=5e-13 method=gear trtol=7'), `${preset.id} _cblock.qsch enables external cshunt + gear + trtol`);
+    assert.ok(qsp.cppContent.includes('last_sample_idx') && qsp.cppContent.includes('pwm_trapezoid') && qsp.cppContent.includes('Trunc'), `${preset.id} _ctrl.cpp is rejected-step-safe with trapezoidal edges & edge-aware Trunc`);
+    assert.ok(cir.includes('R_G1 g_q1_drv g_q1 4.7'), `${preset.id} .cir has external series R_G1`);
+    assert.ok(cir.includes('reltol=2m vntol=1m abstol=1e-8 gmin=1e-12 cshunt=5e-13 method=gear trtol=7'), `${preset.id} .cir enables external cshunt + gear + trtol`);
     if (preset.state.rectMode === 'sync-fet') {
       assert.ok(qsp.qschContent.includes('R_GSR1') && qsp.qschContent.includes('R_GSR2'), `${preset.id} .qsch has external series R_GSR1/2`);
-      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 2.2'), `${preset.id} .cir has external series R_GSR1`);
+      assert.ok(qsp.qschContent.includes('tanh(4.5*('), `${preset.id} .qsch uses smooth SR gate drive tanh(4.5*(...))`);
+      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 4.7'), `${preset.id} .cir has external series R_GSR1`);
     }
     assert.deepEqual(findQspiceComponentOverlaps(qsp.qschContent), [], `${preset.id} .qsch zero overlaps`);
     assert.deepEqual(findQspiceWirePinCollisions(qsp.qschContent), [], `${preset.id} .qsch zero wire-pin collisions`);
@@ -2287,6 +2291,24 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
     assert.deepEqual(findQspiceWirePinCollisions(qsp.cblockQschContent), [], `${preset.id} _cblock zero wire-pin collisions`);
     assert.deepEqual(findQspiceUnnamedWireNets(qsp.cblockQschContent), [], `${preset.id} _cblock zero unnamed nets`);
   }
+
+  // Real manufacturer clamp diode selection across voltage classes + deduplication when both match C4D05120A
+  const psfb400Res = solveDcDcDesign(DCDC_PRESETS[0].state);
+  assert.equal(psfb400Res.priClampDiode.mpn, 'IDH06G65C6');
+  assert.equal(psfb400Res.secRcdDiode.mpn, 'MBRS3200T3G');
+
+  const hvState: DcDcDesignState = {
+    ...DCDC_PRESETS[2].state, // Vin_max=820V, Vout=400V -> both Pri & Sec RCD select C4D05120A
+    clampVariant: 'pri-diode-clamp',
+    secRcdClampEnabled: true,
+  };
+  const hvRes = solveDcDcDesign(hvState);
+  assert.equal(hvRes.priClampDiode.mpn, 'C4D05120A');
+  assert.equal(hvRes.secRcdDiode.mpn, 'C4D05120A');
+  const hvQsp = generateDcDcQspiceBundle(hvState, hvRes);
+  const hvCir = generateDcDcSpiceNetlist(hvState, hvRes);
+  assert.equal(hvQsp.libContent.match(/\.MODEL C4D05120A\b/g)?.length, 1);
+  assert.equal(hvCir.match(/\.MODEL C4D05120A\b/g)?.length, 1);
 });
 
 

@@ -597,10 +597,10 @@ export function generateManufacturerRectifierSubckt(
     `* Self-Driven Synchronous Rectifier Wrapper for ${mfg} ${spec.id}`,
     `.SUBCKT ${subcktName} a k`,
     srInst,
-    `B_SRDRV g_cmd a V=10*0.5*(1+tanh((V(a)-V(k)-0.015)*180))`,
-    `R_SRG g_cmd g_gate 2.2`,
+    `B_SRDRV g_cmd a V=10*0.5*(1+tanh((V(a)-V(k)-0.15)*8))`,
+    `R_SRG g_cmd g_gate 4.7`,
     `R_SR_GS g_gate a 100k`,
-    `C_SRG g_gate a 150p`,
+    `C_SRG g_gate a 470p`,
     `.ENDS ${subcktName}`,
   ];
   return {
@@ -701,3 +701,91 @@ export function generatePfcLfSyncMosfetSubckt(vdcBusV: number): SpiceDeviceModel
       };
   return generateManufacturerMosfetSubckt(spec, 1);
 }
+
+export interface ClampDiodeModel {
+  mpn: string;
+  manufacturer: string;
+  packageType: string;
+  tech: string;
+  V_max_V: number;
+  I_avg_A: number;
+  Vf_V: number;
+  trr_ns: number;
+  spiceModelLine: string;
+}
+
+/**
+ * Selects an exact manufacturer fast/SiC Schottky diode for Primary Bridge Clamp (Dc1/Dc2)
+ * with full SPICE .MODEL parameters.
+ */
+export function selectPriClampDiodeModel(vinMaxV: number): ClampDiodeModel {
+  if (vinMaxV > 500) {
+    return {
+      mpn: 'C4D05120A',
+      manufacturer: 'Wolfspeed',
+      packageType: 'TO-220-2',
+      tech: 'SiC Schottky',
+      V_max_V: 1200,
+      I_avg_A: 5,
+      Vf_V: 1.5,
+      trr_ns: 0,
+      spiceModelLine: `.MODEL C4D05120A D(Is=3.0e-10 N=1.40 Rs=0.075 Cjo=210p M=0.50 Vj=1.2 tt=0 BV=1250 IBV=100u)`,
+    };
+  }
+  return {
+    mpn: 'IDH06G65C6',
+    manufacturer: 'Infineon',
+    packageType: 'PG-TO220-2',
+    tech: 'CoolSiC G6 Schottky',
+    V_max_V: 650,
+    I_avg_A: 6,
+    Vf_V: 1.25,
+    trr_ns: 0,
+    spiceModelLine: `.MODEL IDH06G65C6 D(Is=2.5e-10 N=1.35 Rs=0.058 Cjo=185p M=0.48 Vj=1.1 tt=0 BV=650 IBV=100u)`,
+  };
+}
+
+/**
+ * Selects an exact manufacturer diode for Secondary Coil RCD Clamp (Drcd / Drcd1,2)
+ * based on reflected secondary winding ringing voltage.
+ */
+export function selectSecRcdDiodeModel(vsecRingPeakV: number): ClampDiodeModel {
+  if (vsecRingPeakV <= 185) {
+    return {
+      mpn: 'MBRS3200T3G',
+      manufacturer: 'onsemi',
+      packageType: 'SMC',
+      tech: 'Power Schottky',
+      V_max_V: 200,
+      I_avg_A: 3,
+      Vf_V: 0.72,
+      trr_ns: 0,
+      spiceModelLine: `.MODEL MBRS3200T3G D(Is=8.0e-7 N=1.08 Rs=0.032 Cjo=110p M=0.45 Vj=0.65 tt=0 BV=210 IBV=250u)`,
+    };
+  }
+  if (vsecRingPeakV <= 550) {
+    return {
+      mpn: 'STTH5L06',
+      manufacturer: 'STMicroelectronics',
+      packageType: 'DO-201AD',
+      tech: 'Ultrafast Recovery',
+      V_max_V: 600,
+      I_avg_A: 5,
+      Vf_V: 1.05,
+      trr_ns: 22,
+      spiceModelLine: `.MODEL STTH5L06 D(Is=1.8e-10 N=1.22 Rs=0.042 Cjo=55p M=0.45 Vj=1.05 tt=22n BV=620 IBV=150u)`,
+    };
+  }
+  return {
+    mpn: 'C4D05120A',
+    manufacturer: 'Wolfspeed',
+    packageType: 'TO-220-2',
+    tech: 'SiC Schottky',
+    V_max_V: 1200,
+    I_avg_A: 5,
+    Vf_V: 1.5,
+    trr_ns: 0,
+    spiceModelLine: `.MODEL C4D05120A D(Is=3.0e-10 N=1.40 Rs=0.075 Cjo=210p M=0.50 Vj=1.2 tt=0 BV=1250 IBV=100u)`,
+  };
+}
+

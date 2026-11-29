@@ -3615,11 +3615,23 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
                       {res.Psnub_W.toFixed(1)} W)
                     </span>
                   </div>
+                  {!res.isLLC && state.clampVariant === 'pri-diode-clamp' && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">
+                        Primary Diode Clamp ({res.priClampDiode.manufacturer} {res.priClampDiode.mpn}):
+                      </span>
+                      <span className="text-amber-400">
+                        {res.priClampDiode.V_max_V} V / {res.priClampDiode.I_avg_A} A {res.priClampDiode.tech}
+                      </span>
+                    </div>
+                  )}
                   {isSecRcdClampActive(state) && (
                     <div className="flex justify-between">
-                      <span className="text-slate-400">Secondary Coil RCD Clamp (STPSC10H065DY):</span>
+                      <span className="text-slate-400">
+                        Secondary Coil RCD Clamp ({res.secRcdDiode.manufacturer} {res.secRcdDiode.mpn}):
+                      </span>
                       <span className="text-emerald-400">
-                        R_rcd = {res.Rrcd_Ohm} Ω, C_rcd = {res.Crcd_nF} nF
+                        {res.secRcdDiode.V_max_V} V / {res.secRcdDiode.I_avg_A} A · R_rcd = {res.Rrcd_Ohm} Ω, C_rcd = {res.Crcd_nF} nF
                       </span>
                     </div>
                   )}

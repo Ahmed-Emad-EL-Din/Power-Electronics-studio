@@ -906,7 +906,7 @@ function appendDcDcStageBlocks(params: {
         y: topY + 115,
         direction: 'down',
         params: [
-          { variable: 'Vf', value: '1.1', show: 'off' },
+          { variable: 'Vf', value: res.secRcdDiode.Vf_V.toFixed(2), show: 'off' },
           { variable: 'Ron', value: '0.05', show: 'off' },
         ],
       },
@@ -1152,7 +1152,7 @@ export function generateDcDcPlecsModel(
     `Csnub = ${(Math.max(220, res.Csnub_pF) * 1e-12).toExponential(4)};`,
     `Rrcd = ${Math.max(10, Math.round(res.Rrcd_Ohm))};`,
     `Crcd = ${(Math.max(10, res.Crcd_nF) * 1e-9).toExponential(4)};`,
-    `% Reference: ${Lsec_H.toExponential(3)} H sec`,
+    `% Reference: ${Lsec_H.toExponential(3)} H sec | PriClamp=${res.priClampDiode.mpn} | SecRcd=${res.secRcdDiode.mpn}`,
   ].join(' ');
 
   return [

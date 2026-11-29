@@ -9,6 +9,11 @@ import {
   isSecRcdClampActive,
   isSecRcSnubberActive,
 } from '../data/databases';
+import {
+  ClampDiodeModel,
+  selectPriClampDiodeModel,
+  selectSecRcdDiodeModel,
+} from './spiceModelLibrary';
 
 export interface BodePoint {
   freq_Hz: number;
@@ -236,6 +241,8 @@ export interface DcDcResults {
   Cclamp_nF: number;
   Rrcd_Ohm: number;
   Crcd_nF: number;
+  priClampDiode: ClampDiodeModel;
+  secRcdDiode: ClampDiodeModel;
   Rsnub_Ohm: number;
   Csnub_pF: number;
   Psnub_W: number;
@@ -954,6 +961,8 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
   const Vrcd_clamp_V = Math.max(Vout * 1.35, Vsec_overshoot_V);
   const Crcd_nF = Math.min(1000, Math.max(100, Math.round(Math.max(100, Cclamp_nF * 2) / 10) * 10));
   const Rrcd_Ohm = Math.min(1500, Math.max(47, Math.round((Vrcd_clamp_V * Vrcd_clamp_V) / Math.max(1.5, Math.max(1.5, Psnub_W)))));
+  const priClampDiode = selectPriClampDiodeModel(state.Vin_max_V);
+  const secRcdDiode = selectSecRcdDiodeModel((isCT ? 2 : 1) * Vsec_ideal_max_V * 1.45);
 
   const w_ring = 2 * Math.PI * f_ring_Hz;
   const unclampedRingEnvAmp = Math.max(0.1, (Vsec_unclamped_pk_V - Vsec_ideal_max_V) / Math.max(1, Vsec_ideal_max_V));
@@ -2812,6 +2821,8 @@ inline void DcDc_Control_ISR(float v_out_adc, float i_pri_adc) {
     Cclamp_nF,
     Rrcd_Ohm,
     Crcd_nF,
+    priClampDiode,
+    secRcdDiode,
     Rsnub_Ohm,
     Csnub_pF,
     Psnub_W,

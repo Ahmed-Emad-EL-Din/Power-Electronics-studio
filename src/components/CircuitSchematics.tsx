@@ -808,9 +808,9 @@ const DcDcSchematicSvgContent: React.FC<{
                     <line x1="275" y1="60" x2="478" y2="60" stroke="currentColor" strokeWidth="1.5" />
                     <line x1="275" y1="310" x2="478" y2="310" stroke="currentColor" strokeWidth="1.5" />
                     <line x1="478" y1="60" x2="478" y2="96" stroke="currentColor" strokeWidth="1.5" />
-                    <DiodeSymbol x={478} y={114} dir="up" label="Dc1" sublabel="STPSC10H" color="#f59e0b" />
+                    <DiodeSymbol x={478} y={114} dir="up" isSchottky label="Dc1" sublabel={res.priClampDiode.mpn} color="#f59e0b" />
                     <line x1="478" y1="132" x2="478" y2="232" stroke="currentColor" strokeWidth="1.5" />
-                    <DiodeSymbol x={478} y={250} dir="up" label="Dc2" sublabel="Clamp" color="#f59e0b" />
+                    <DiodeSymbol x={478} y={250} dir="up" isSchottky label="Dc2" sublabel={res.priClampDiode.mpn} color="#f59e0b" />
                     <line x1="478" y1="268" x2="478" y2="310" stroke="currentColor" strokeWidth="1.5" />
                     <circle cx="478" cy="172" r="3.5" fill="#f59e0b" />
                   </g>
@@ -1174,7 +1174,7 @@ const DcDcSchematicSvgContent: React.FC<{
                     <line x1="695" y1="136" x2="800" y2="136" stroke="#f59e0b" strokeWidth="1.4" />
                     <line x1="760" y1="244" x2="800" y2="244" stroke="#f59e0b" strokeWidth="1.4" />
                     <line x1="800" y1="244" x2="800" y2="180" stroke="#f59e0b" strokeWidth="1.4" />
-                    <DiodeSymbol x={818} y={136} dir="right" isSchottky label="Drcd1" color="#f59e0b" />
+                    <DiodeSymbol x={818} y={136} dir="right" isSchottky label="Drcd1" sublabel={res.secRcdDiode.mpn} color="#f59e0b" />
                     <DiodeSymbol x={818} y={180} dir="right" isSchottky label="Drcd2" color="#f59e0b" />
                     <line x1="836" y1="136" x2="836" y2="202" stroke="#f59e0b" strokeWidth="1.4" />
                   </>
@@ -1184,7 +1184,7 @@ const DcDcSchematicSvgContent: React.FC<{
                     <circle cx="755" cy="212" r="3" fill="#f59e0b" />
                     <line x1="685" y1="172" x2="800" y2="172" stroke="#f59e0b" strokeWidth="1.4" />
                     <line x1="755" y1="212" x2="800" y2="212" stroke="#f59e0b" strokeWidth="1.4" />
-                    <DiodeSymbol x={818} y={172} dir="right" isSchottky label="Drcd1" color="#f59e0b" />
+                    <DiodeSymbol x={818} y={172} dir="right" isSchottky label="Drcd1" sublabel={res.secRcdDiode.mpn} color="#f59e0b" />
                     <DiodeSymbol x={818} y={212} dir="right" isSchottky label="Drcd2" color="#f59e0b" />
                     <line x1="836" y1="172" x2="836" y2="224" stroke="#f59e0b" strokeWidth="1.4" />
                   </>
@@ -1198,7 +1198,7 @@ const DcDcSchematicSvgContent: React.FC<{
                       dir="down"
                       isSchottky
                       label="Drcd"
-                      sublabel="STPSC10H"
+                      sublabel={res.secRcdDiode.mpn}
                       color="#f59e0b"
                     />
                     <line x1="834" y1="152" x2="834" y2="202" stroke="#f59e0b" strokeWidth="1.4" />
