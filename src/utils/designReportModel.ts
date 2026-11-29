@@ -882,16 +882,16 @@ export function buildDesignReportModel(params: {
           {
             label:
               isSecRcdClampActive(dcdcState) && isSecRcSnubberActive(dcdcState)
-                ? `Sec RCD Clamp (${dcdcRes.Rrcd_Ohm} Ω || ${dcdcRes.Crcd_nF} nF) + RC Snubber (${dcdcRes.Rsnub_Ohm.toFixed(1)} Ω / ${dcdcRes.Csnub_pF.toFixed(0)} pF)`
+                ? `Sec RCD Clamp (${dcdcRes.secRcdDiode.mpn} + ${dcdcRes.Rrcd_Ohm} Ω || ${dcdcRes.Crcd_nF} nF) + RC Snubber (${dcdcRes.Rsnub_Ohm.toFixed(1)} Ω / ${dcdcRes.Csnub_pF.toFixed(0)} pF)`
                 : isSecRcdClampActive(dcdcState)
-                ? `Secondary Coil RCD Clamp (${dcdcRes.Rrcd_Ohm} Ω || ${dcdcRes.Crcd_nF} nF)`
+                ? `Secondary Coil RCD Clamp (${dcdcRes.secRcdDiode.mpn} · ${dcdcRes.Rrcd_Ohm} Ω || ${dcdcRes.Crcd_nF} nF)`
                 : isSecRcSnubberActive(dcdcState)
-                ? `RC Clamp / Snubber (${dcdcRes.Cclamp_nF.toFixed(0)} nF, ${dcdcRes.Rsnub_Ohm.toFixed(1)} Ω / ${dcdcRes.Csnub_pF.toFixed(0)} pF)`
-                : `Primary Clamp (${dcdcState.clampVariant.toUpperCase()} · Sec Snubber Disabled)`,
+                ? `RC Clamp / Snubber (${dcdcState.clampVariant === 'pri-diode-clamp' ? `${dcdcRes.priClampDiode.mpn}, ` : ''}${dcdcRes.Cclamp_nF.toFixed(0)} nF, ${dcdcRes.Rsnub_Ohm.toFixed(1)} Ω / ${dcdcRes.Csnub_pF.toFixed(0)} pF)`
+                : `Primary Clamp (${dcdcState.clampVariant === 'pri-diode-clamp' ? `${dcdcRes.priClampDiode.manufacturer} ${dcdcRes.priClampDiode.mpn}` : dcdcState.clampVariant.toUpperCase()} · Sec Snubber Disabled)`,
             detail:
               isSecRcdClampActive(dcdcState)
-                ? `Clamps secondary winding overshoot to ${dcdcRes.Vsec_overshoot_V.toFixed(1)} V via STPSC10H065DY + ${dcdcRes.Rrcd_Ohm} Ω / ${dcdcRes.Crcd_nF} nF RCD network (${dcdcRes.Psnub_W.toFixed(1)} W loss).`
-                : `Damps secondary leakage/C_oss resonance at f_ring = ${dcdcRes.f_ring_MHz.toFixed(1)} MHz (Z_0 = ${dcdcRes.Z0_ring_Ohm.toFixed(1)} Ω) for ${dcdcRes.Psnub_W.toFixed(1)} W snubber dissipation.`,
+                ? `Clamps secondary winding overshoot to ${dcdcRes.Vsec_overshoot_V.toFixed(1)} V via ${dcdcRes.secRcdDiode.manufacturer} ${dcdcRes.secRcdDiode.mpn} (${dcdcRes.secRcdDiode.V_max_V}V/${dcdcRes.secRcdDiode.I_avg_A}A) + ${dcdcRes.Rrcd_Ohm} Ω / ${dcdcRes.Crcd_nF} nF RCD network (${dcdcRes.Psnub_W.toFixed(1)} W loss)${dcdcState.clampVariant === 'pri-diode-clamp' ? ` + Primary Dc1/Dc2 (${dcdcRes.priClampDiode.manufacturer} ${dcdcRes.priClampDiode.mpn})` : ''}.`
+                : `${dcdcState.clampVariant === 'pri-diode-clamp' ? `Primary Dc1/Dc2 (${dcdcRes.priClampDiode.manufacturer} ${dcdcRes.priClampDiode.mpn} ${dcdcRes.priClampDiode.V_max_V}V/${dcdcRes.priClampDiode.I_avg_A}A) + ` : ''}Damps secondary leakage/C_oss resonance at f_ring = ${dcdcRes.f_ring_MHz.toFixed(1)} MHz (Z_0 = ${dcdcRes.Z0_ring_Ohm.toFixed(1)} Ω) for ${dcdcRes.Psnub_W.toFixed(1)} W snubber dissipation.`,
           },
         ],
       },

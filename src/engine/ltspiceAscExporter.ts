@@ -434,8 +434,8 @@ export function generateDcDcLtspiceAsc(
   asc.flag(1136, Y_TANK_TOP, 'pri_lk');
 
   if (!res.isLLC && state.clampVariant === 'pri-diode-clamp') {
-    const dClmp1 = asc.placeVerticalDiodeUp('schottky', 1136, 208, 'D_CLMP1', 'D_CLMP_FAST', false);
-    const dClmp2 = asc.placeVerticalDiodeUp('schottky', 1136, 448, 'D_CLMP2', 'D_CLMP_FAST', false);
+    const dClmp1 = asc.placeVerticalDiodeUp('schottky', 1136, 208, 'D_CLMP1', res.priClampDiode.mpn, false);
+    const dClmp2 = asc.placeVerticalDiodeUp('schottky', 1136, 448, 'D_CLMP2', res.priClampDiode.mpn, false);
     asc.flag(1136, 176, 'vin_pos');
     asc.wirePath([[1136, 176], dClmp1.cathode]);
     asc.wirePath([dClmp1.anode, [1136, Y_TANK_TOP], dClmp2.cathode]);
@@ -624,8 +624,8 @@ export function generateDcDcLtspiceAsc(
     const rRcdStr = `${Math.max(10, Math.round(res.Rrcd_Ohm))}`;
     const cRcdStr = `${Math.max(10, Math.round(res.Crcd_nF))}n`;
     if (state.txType === 'center-tapped' || state.txType === 'current-doubler') {
-      const dRcd1 = asc.placeVerticalDiodeUp('schottky', 2144, 336, 'D_RCD1', 'D_RCD_FAST', true);
-      const dRcd2 = asc.placeVerticalDiodeUp('schottky', 2208, 336, 'D_RCD2', 'D_RCD_FAST', true);
+      const dRcd1 = asc.placeVerticalDiodeUp('schottky', 2144, 336, 'D_RCD1', res.secRcdDiode.mpn, true);
+      const dRcd2 = asc.placeVerticalDiodeUp('schottky', 2208, 336, 'D_RCD2', res.secRcdDiode.mpn, true);
       asc.flag(2144, 432, 'sec_p');
       asc.flag(2208, 432, 'sec_n');
       asc.wirePath([dRcd1.anode, [2144, 432]]);
@@ -634,7 +634,7 @@ export function generateDcDcLtspiceAsc(
       asc.wirePath([dRcd2.cathode, [2208, 304]]);
     } else {
       asc.flag(2112, Y_OUT_RAIL, 'v_rect');
-      const dRcd = asc.placeVerticalDiodeUp('schottky', 2176, 336, 'D_RCD', 'D_RCD_FAST', true);
+      const dRcd = asc.placeVerticalDiodeUp('schottky', 2176, 336, 'D_RCD', res.secRcdDiode.mpn, true);
       asc.flag(2176, 432, 'v_rect');
       asc.wirePath([dRcd.anode, [2176, 432]]);
       asc.wirePath([dRcd.cathode, [2176, 304], [2288, 304]]);
@@ -912,20 +912,16 @@ export function generateDcDcLtspiceAsc(
     992,
     `.meas TRAN Ipri_rms RMS I(L_LK) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`
   );
+  const clampModels = new Map<string, string>();
   if (!res.isLLC && state.clampVariant === 'pri-diode-clamp') {
-    asc.directive(
-      X_DIR,
-      1024,
-      '.MODEL D_CLMP_FAST D(Is=1e-10 N=1.2 Rs=0.05 Cjo=80p tt=15n BV=1200)'
-    );
+    clampModels.set(res.priClampDiode.mpn, res.priClampDiode.spiceModelLine);
   }
   if (emitSecRcd) {
-    asc.directive(
-      X_DIR,
-      1048,
-      '.MODEL D_RCD_FAST D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)'
-    );
+    clampModels.set(res.secRcdDiode.mpn, res.secRcdDiode.spiceModelLine);
   }
+  Array.from(clampModels.values()).forEach((mdl, idx) => {
+    asc.directive(X_DIR, 1024 + idx * 24, mdl);
+  });
   asc.comment(
     X_DIR,
     1056,
@@ -1382,11 +1378,7 @@ export function generateCombinedSystemLtspiceAsc(
   asc.directive(80, Y_DIR + 200, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);
   asc.directive(80, Y_DIR + 240, `.meas TRAN Vout_avg AVG V(v_out) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);
   if (isSecRcdClampActive(dcdcState)) {
-    asc.directive(
-      1400,
-      Y_DIR + 240,
-      '.MODEL D_RCD_FAST D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)'
-    );
+    asc.directive(1400, Y_DIR + 240, dcdcRes.secRcdDiode.spiceModelLine);
   }
 
   // Deduplicated Manufacturer .SUBCKT Blocks

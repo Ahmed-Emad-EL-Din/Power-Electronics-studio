@@ -113,10 +113,10 @@ function buildDcDcSrSpiceLines(
     return [
       formatMosfetInst(`XQ_SR1${suffix}`, secP, g1, '0', sk1, secModel),
       formatMosfetInst(`XQ_SR2${suffix}`, secN, g2, '0', sk2, secModel),
-      `B_GSR1${suffix} ${g1}_drv ${sk1} V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
-      `R_GSR1${suffix} ${g1}_drv ${g1} 2.2`,
-      `B_GSR2${suffix} ${g2}_drv ${sk2} V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
-      `R_GSR2${suffix} ${g2}_drv ${g2} 2.2`,
+      `B_GSR1${suffix} ${g1}_drv ${sk1} V={${vgsParam}*0.5*(1+tanh(4.5*(V(${secN})-V(${secP})-1.5)))}`,
+      `R_GSR1${suffix} ${g1}_drv ${g1} 4.7`,
+      `B_GSR2${suffix} ${g2}_drv ${sk2} V={${vgsParam}*0.5*(1+tanh(4.5*(V(${secP})-V(${secN})-1.5)))}`,
+      `R_GSR2${suffix} ${g2}_drv ${g2} 4.7`,
     ];
   }
   return [
@@ -124,14 +124,14 @@ function buildDcDcSrSpiceLines(
     formatMosfetInst(`XQ_SR2${suffix}`, secP, g2, '0', sk2, secModel),
     formatMosfetInst(`XQ_SR3${suffix}`, vRectNode, g3, secN, sk3Fb, secModel),
     formatMosfetInst(`XQ_SR4${suffix}`, secN, g4, '0', secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0', secModel),
-    `B_GSR1${suffix} ${g1}_drv ${sk1Fb} V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
-    `R_GSR1${suffix} ${g1}_drv ${g1} 2.2`,
-    `B_GSR2${suffix} ${g2}_drv ${sk2} V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
-    `R_GSR2${suffix} ${g2}_drv ${g2} 2.2`,
-    `B_GSR3${suffix} ${g3}_drv ${sk3Fb} V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
-    `R_GSR3${suffix} ${g3}_drv ${g3} 2.2`,
-    `B_GSR4${suffix} ${g4}_drv ${secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0'} V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
-    `R_GSR4${suffix} ${g4}_drv ${g4} 2.2`,
+    `B_GSR1${suffix} ${g1}_drv ${sk1Fb} V={${vgsParam}*0.5*(1+tanh(4.5*(V(${secP})-V(${secN})-1.5)))}`,
+    `R_GSR1${suffix} ${g1}_drv ${g1} 4.7`,
+    `B_GSR2${suffix} ${g2}_drv ${sk2} V={${vgsParam}*0.5*(1+tanh(4.5*(V(${secN})-V(${secP})-1.5)))}`,
+    `R_GSR2${suffix} ${g2}_drv ${g2} 4.7`,
+    `B_GSR3${suffix} ${g3}_drv ${sk3Fb} V={${vgsParam}*0.5*(1+tanh(4.5*(V(${secN})-V(${secP})-1.5)))}`,
+    `R_GSR3${suffix} ${g3}_drv ${g3} 4.7`,
+    `B_GSR4${suffix} ${g4}_drv ${secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0'} V={${vgsParam}*0.5*(1+tanh(4.5*(V(${secP})-V(${secN})-1.5)))}`,
+    `R_GSR4${suffix} ${g4}_drv ${g4} 4.7`,
   ];
 }
 
@@ -221,11 +221,11 @@ export function generateDcDcSpiceNetlist(
   }
 
   header.push(
-    `* Isolated Gate PWM Generators (Vgs=${vgsDrv}V, ${useKelvinPri ? 'Kelvin-source' : 'source'}-referenced, Rg_ext=3.3 Ohm)`,
+    `* Isolated Gate PWM Generators (Vgs=${vgsDrv}V, ${useKelvinPri ? 'Kelvin-source' : 'source'}-referenced, Rg_ext=4.7 Ohm)`,
     `V_G1 g_q1_drv ${sk1} PULSE(0 {VGS_DRV} 0 15n 15n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-    `R_G1 g_q1_drv g_q1 3.3`,
+    `R_G1 g_q1_drv g_q1 4.7`,
     `V_G2 g_q2_drv ${sk2} PULSE(0 {VGS_DRV} ${Math.round(Thalf * 1e9)}n 15n 15n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-    `R_G2 g_q2_drv g_q2 3.3`
+    `R_G2 g_q2_drv g_q2 4.7`
   );
 
   if (state.topology !== 'llc-hb') {
@@ -233,9 +233,9 @@ export function generateDcDcSpiceNetlist(
     const tShiftB = res.isLLC ? 0 : Math.round(phaseShift_ns + Thalf * 1e9);
     header.push(
       `V_G3 g_q3_drv ${sk3} PULSE(0 {VGS_DRV} ${tShiftA}n 15n 15n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-      `R_G3 g_q3_drv g_q3 3.3`,
+      `R_G3 g_q3_drv g_q3 4.7`,
       `V_G4 g_q4_drv ${sk4} PULSE(0 {VGS_DRV} ${tShiftB}n 15n 15n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-      `R_G4 g_q4_drv g_q4 3.3`
+      `R_G4 g_q4_drv g_q4 4.7`
     );
   }
 
@@ -254,12 +254,14 @@ export function generateDcDcSpiceNetlist(
   }
 
   // Primary Clamp Variant
+  const emittedClampModels = new Set<string>();
   if (state.clampVariant === 'pri-diode-clamp') {
+    emittedClampModels.add(res.priClampDiode.mpn);
     header.push(
-      `* Primary Diode Clamp (${state.clampVariant})`,
-      `D_CLMP1 pri_lk vin_pos D_CLMP_MODEL`,
-      `D_CLMP2 0 pri_lk D_CLMP_MODEL`,
-      `.MODEL D_CLMP_MODEL D(Is=1e-10 N=1.2 Rs=0.05 Cjo=80p tt=15n BV=1200)`
+      `* Primary Diode Clamp (${res.priClampDiode.manufacturer} ${res.priClampDiode.mpn}, ${res.priClampDiode.V_max_V}V / ${res.priClampDiode.I_avg_A}A)`,
+      `D_CLMP1 pri_lk vin_pos ${res.priClampDiode.mpn}`,
+      `D_CLMP2 0 pri_lk ${res.priClampDiode.mpn}`,
+      res.priClampDiode.spiceModelLine
     );
   } else if (state.clampVariant === 'active-clamp' && !res.isLLC) {
     header.push(
@@ -278,20 +280,21 @@ export function generateDcDcSpiceNetlist(
     const lines =
       state.txType === 'center-tapped' || state.txType === 'current-doubler'
         ? [
-            `* Secondary Coil RCD Clamp (${res.Rrcd_Ohm} Ohm || ${res.Crcd_nF} nF)`,
-            `D_RCD1 sec_p rcd_clamp D_RCD_MODEL`,
-            `D_RCD2 sec_n rcd_clamp D_RCD_MODEL`,
+            `* Secondary Coil RCD Clamp (${res.secRcdDiode.manufacturer} ${res.secRcdDiode.mpn}, ${res.Rrcd_Ohm} Ohm || ${res.Crcd_nF} nF)`,
+            `D_RCD1 sec_p rcd_clamp ${res.secRcdDiode.mpn}`,
+            `D_RCD2 sec_n rcd_clamp ${res.secRcdDiode.mpn}`,
             `C_RCD rcd_clamp 0 ${res.Crcd_nF}n`,
             `R_RCD rcd_clamp 0 ${res.Rrcd_Ohm}`,
           ]
         : [
-            `* Secondary Coil RCD Clamp (${res.Rrcd_Ohm} Ohm || ${res.Crcd_nF} nF)`,
-            `D_RCD ${rectNode} rcd_clamp D_RCD_MODEL`,
+            `* Secondary Coil RCD Clamp (${res.secRcdDiode.manufacturer} ${res.secRcdDiode.mpn}, ${res.Rrcd_Ohm} Ohm || ${res.Crcd_nF} nF)`,
+            `D_RCD ${rectNode} rcd_clamp ${res.secRcdDiode.mpn}`,
             `C_RCD rcd_clamp 0 ${res.Crcd_nF}n`,
             `R_RCD rcd_clamp 0 ${res.Rrcd_Ohm}`,
           ];
-    if (includeModel) {
-      lines.push(`.MODEL D_RCD_MODEL D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)`);
+    if (includeModel && !emittedClampModels.has(res.secRcdDiode.mpn)) {
+      emittedClampModels.add(res.secRcdDiode.mpn);
+      lines.push(res.secRcdDiode.spiceModelLine);
     }
     return lines;
   };
@@ -438,8 +441,8 @@ export function generateDcDcSpiceNetlist(
     ``,
     `* Transient Simulation & Measurements`,
     `.ic V(v_out)=${(state.Vout_V * 0.92).toFixed(2)}`,
-    `.options reltol=1m gmin=1e-12 abstol=1e-9 cshunt=1e-13 method=gear trtol=7`,
-    `.tran 0 ${tStop_us}u 0 25n`,
+    `.options reltol=2m vntol=1m abstol=1e-8 gmin=1e-12 cshunt=5e-13 method=gear trtol=7`,
+    `.tran 0 ${tStop_us}u 0 50n`,
     `.meas TRAN Vout_avg AVG V(v_out) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,
     `.meas TRAN Vout_pp PP V(v_out) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,
     `.meas TRAN Ipri_rms RMS I(L_LK) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,
@@ -814,18 +817,18 @@ export function generateCombinedSystemSpiceNetlist(
 
   lines.push(
     `V_G1 g_q1_drv ${skDc1} PULSE(0 {VGS_DC} 0 15n 15n ${tOnHalf_ns}n ${TswDc_ns}n)`,
-    `R_G1 g_q1_drv g_q1 3.3`,
+    `R_G1 g_q1_drv g_q1 4.7`,
     `V_G2 g_q2_drv ${skDc2} PULSE(0 {VGS_DC} ${Math.round(ThalfDc * 1e9)}n 15n 15n ${tOnHalf_ns}n ${TswDc_ns}n)`,
-    `R_G2 g_q2_drv g_q2 3.3`
+    `R_G2 g_q2_drv g_q2 4.7`
   );
   if (dcdcState.topology !== 'llc-hb') {
     const tShiftA = dcdcRes.isLLC ? Math.round(ThalfDc * 1e9) : phaseShift_ns;
     const tShiftB = dcdcRes.isLLC ? 0 : Math.round(phaseShift_ns + ThalfDc * 1e9);
     lines.push(
       `V_G3 g_q3_drv ${skDc3} PULSE(0 {VGS_DC} ${tShiftA}n 15n 15n ${tOnHalf_ns}n ${TswDc_ns}n)`,
-      `R_G3 g_q3_drv g_q3 3.3`,
+      `R_G3 g_q3_drv g_q3 4.7`,
       `V_G4 g_q4_drv ${skDc4} PULSE(0 {VGS_DC} ${tShiftB}n 15n 15n ${tOnHalf_ns}n ${TswDc_ns}n)`,
-      `R_G4 g_q4_drv g_q4 3.3`
+      `R_G4 g_q4_drv g_q4 4.7`
     );
   }
 
@@ -842,13 +845,13 @@ export function generateCombinedSystemSpiceNetlist(
     ? [
         ...(dcdcState.txType === 'center-tapped' || dcdcState.txType === 'current-doubler'
           ? [
-              `D_RCD1 sec_p rcd_clamp D_RCD_MODEL`,
-              `D_RCD2 sec_n rcd_clamp D_RCD_MODEL`,
+              `D_RCD1 sec_p rcd_clamp ${dcdcRes.secRcdDiode.mpn}`,
+              `D_RCD2 sec_n rcd_clamp ${dcdcRes.secRcdDiode.mpn}`,
             ]
-          : [`D_RCD v_rect_sec rcd_clamp D_RCD_MODEL`]),
+          : [`D_RCD v_rect_sec rcd_clamp ${dcdcRes.secRcdDiode.mpn}`]),
         `C_RCD rcd_clamp 0 ${dcdcRes.Crcd_nF}n`,
         `R_RCD rcd_clamp 0 ${dcdcRes.Rrcd_Ohm}`,
-        `.MODEL D_RCD_MODEL D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)`,
+        dcdcRes.secRcdDiode.spiceModelLine,
       ]
     : [];
 
