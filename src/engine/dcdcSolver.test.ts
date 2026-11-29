@@ -2182,8 +2182,9 @@ test('Official Infineon L0 SPICE models, 25C Rds(on) calibration, 4-pin Kelvin w
   const resBaseDc = solveDcDcDesign(baseDc);
   const cirKelvinOn = generateDcDcSpiceNetlist({ ...baseDc, kelvinSourcePri: true }, resBaseDc);
   assert.ok(cirKelvinOn.includes('XQ1 vin_pos g_q1 sw_a sk_q1 IMZA65R027M1H'));
-  assert.ok(cirKelvinOn.includes('V_G1 g_q1 sk_q1'));
-  assert.ok(cirKelvinOn.includes('V_G3 g_q3 sk_q3'));
+  assert.ok(cirKelvinOn.includes('V_G1 g_q1_drv sk_q1'));
+  assert.ok(cirKelvinOn.includes('R_G1 g_q1_drv g_q1 3.3'));
+  assert.ok(cirKelvinOn.includes('V_G3 g_q3_drv sk_q3'));
 
   const cirKelvinOff = generateDcDcSpiceNetlist({ ...baseDc, kelvinSourcePri: false }, resBaseDc);
   assert.ok(cirKelvinOff.includes('XQ1 vin_pos g_q1 sw_a sw_a IMZA65R027M1H'));
@@ -2226,6 +2227,47 @@ test('Official Infineon L0 SPICE models, 25C Rds(on) calibration, 4-pin Kelvin w
   assert.deepEqual(findQspiceComponentOverlaps(combB.qschContent), []);
   assert.deepEqual(findQspiceWirePinCollisions(combB.qschContent), []);
   assert.deepEqual(findQspiceUnnamedWireNets(combB.qschContent), []);
+});
+
+test('QSPICE transient convergence hardening: smooth passive Cgd, damped Kelvin/package inductors, series gate resistors, and Gear/cshunt options', () => {
+  const imzDev = SEMICONDUCTOR_DATABASE.find((d) => d.id === 'IMZA65R027M1H')!;
+  const imbDev = SEMICONDUCTOR_DATABASE.find((d) => d.id === 'IMBG65R022M1H')!;
+  const ippDev = SEMICONDUCTOR_DATABASE.find((d) => d.id === 'IPP110N20N3')!;
+
+  for (const dev of [imzDev, imbDev, ippDev]) {
+    const m = generateManufacturerMosfetSubckt(dev, 1);
+    assert.ok(!m.spiceText.includes('Maux'), `${dev.id} must not use discontinuous Maux switches`);
+    assert.ok(!m.spiceText.includes('Eaux'), `${dev.id} must not use Eaux Cgd switches`);
+    assert.ok(m.spiceText.includes('C_GDMIN') && m.spiceText.includes('C_GDOX') && m.spiceText.includes('D_GD'), `${dev.id} uses smooth C_GDMIN/C_GDOX/D_GD network`);
+    assert.ok(!m.spiceText.includes('500G') && !m.spiceText.includes('3G'), `${dev.id} avoids sub-gmin GOhm resistors`);
+    if (dev.kelvinSource) {
+      assert.ok(m.spiceText.includes('R_SSKCON sk1 ss 1.0'), `${dev.id} damps L_SSK across sk1..ss`);
+    } else {
+      assert.ok(m.spiceText.includes('R_GG g g1') && m.spiceText.includes('R_DD d d1') && m.spiceText.includes('R_SS s s1'), `${dev.id} damps package bondwire inductances`);
+    }
+  }
+
+  for (const preset of DCDC_PRESETS) {
+    const res = solveDcDcDesign(preset.state);
+    const qsp = generateDcDcQspiceBundle(preset.state, res);
+    const cir = generateDcDcSpiceNetlist(preset.state, res);
+
+    assert.ok(qsp.qschContent.includes('R_G1') && qsp.qschContent.includes('R_G2'), `${preset.id} .qsch has series R_G1/R_G2`);
+    assert.ok(qsp.cblockQschContent.includes('R_G1') && qsp.cblockQschContent.includes('R_G2'), `${preset.id} _cblock.qsch has series R_G1/R_G2`);
+    assert.ok(qsp.qschContent.includes('cshunt=1e-14 method=gear'), `${preset.id} .qsch enables cshunt + gear`);
+    assert.ok(cir.includes('R_G1 g_q1_drv g_q1 3.3'), `${preset.id} .cir has series R_G1`);
+    assert.ok(cir.includes('cshunt=1e-14 method=gear'), `${preset.id} .cir enables cshunt + gear`);
+    if (preset.state.rectMode === 'sync-fet') {
+      assert.ok(qsp.qschContent.includes('R_GSR1') && qsp.qschContent.includes('R_GSR2'), `${preset.id} .qsch has series R_GSR1/2`);
+      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 2.2'), `${preset.id} .cir has series R_GSR1`);
+    }
+    assert.deepEqual(findQspiceComponentOverlaps(qsp.qschContent), [], `${preset.id} .qsch zero overlaps`);
+    assert.deepEqual(findQspiceWirePinCollisions(qsp.qschContent), [], `${preset.id} .qsch zero wire-pin collisions`);
+    assert.deepEqual(findQspiceUnnamedWireNets(qsp.qschContent), [], `${preset.id} .qsch zero unnamed nets`);
+    assert.deepEqual(findQspiceComponentOverlaps(qsp.cblockQschContent), [], `${preset.id} _cblock zero overlaps`);
+    assert.deepEqual(findQspiceWirePinCollisions(qsp.cblockQschContent), [], `${preset.id} _cblock zero wire-pin collisions`);
+    assert.deepEqual(findQspiceUnnamedWireNets(qsp.cblockQschContent), [], `${preset.id} _cblock zero unnamed nets`);
+  }
 });
 
 

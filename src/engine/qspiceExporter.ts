@@ -921,6 +921,24 @@ function resolveDcDcSecModel(state: DcDcDesignState, res: DcDcResults): {
   };
 }
 
+function qsymGateDriverOut(
+  rRef: string,
+  rVal: string,
+  drvNet: string,
+  gateNet: string,
+  x: number,
+  y: number
+): string[] {
+  return [
+    wire(x, y + 200, x, y + 300, drvNet),
+    wire(x, y + 300, x + 500, y + 300, drvNet),
+    netLabel(x, y + 300, drvNet),
+    ...qsymR(rRef, rVal, x + 700, y + 300, 2),
+    wire(x + 900, y + 300, x + 1100, y + 300, gateNet),
+    netLabel(x + 1100, y + 300, gateNet),
+  ];
+}
+
 function buildDcDcSrGateDriveQschLines(
   txType: DcDcDesignState['txType'],
   useSrMosfet: boolean,
@@ -950,8 +968,7 @@ function buildDcDcSrGateDriveQschLines(
         yRow,
         false
       ),
-      wire(-10600, yRow + 200, -10600, yRow + 400, gsr1),
-      netLabel(-10600, yRow + 400, gsr1),
+      ...qsymGateDriverOut(`R_GSR1${suffix}`, '2.2', `${gsr1}_drv`, gsr1, -10600, yRow),
       wire(-10600, yRow - 200, -10600, yRow - 400, sk1),
       netLabel(-10600, yRow - 400, sk1),
 
@@ -962,8 +979,7 @@ function buildDcDcSrGateDriveQschLines(
         yRow,
         false
       ),
-      wire(-7200, yRow + 200, -7200, yRow + 400, gsr2),
-      netLabel(-7200, yRow + 400, gsr2),
+      ...qsymGateDriverOut(`R_GSR2${suffix}`, '2.2', `${gsr2}_drv`, gsr2, -7200, yRow),
       wire(-7200, yRow - 200, -7200, yRow - 400, sk2),
       netLabel(-7200, yRow - 400, sk2),
     ];
@@ -977,8 +993,7 @@ function buildDcDcSrGateDriveQschLines(
       yRow,
       false
     ),
-    wire(-10600, yRow + 200, -10600, yRow + 400, gsr1),
-    netLabel(-10600, yRow + 400, gsr1),
+    ...qsymGateDriverOut(`R_GSR1${suffix}`, '2.2', `${gsr1}_drv`, gsr1, -10600, yRow),
     wire(-10600, yRow - 200, -10600, yRow - 400, sk1Fb),
     netLabel(-10600, yRow - 400, sk1Fb),
 
@@ -989,8 +1004,7 @@ function buildDcDcSrGateDriveQschLines(
       yRow,
       false
     ),
-    wire(-7200, yRow + 200, -7200, yRow + 400, gsr2),
-    netLabel(-7200, yRow + 400, gsr2),
+    ...qsymGateDriverOut(`R_GSR2${suffix}`, '2.2', `${gsr2}_drv`, gsr2, -7200, yRow),
     wire(-7200, yRow - 200, -7200, yRow - 400, sk2),
     netLabel(-7200, yRow - 400, sk2),
 
@@ -1001,8 +1015,7 @@ function buildDcDcSrGateDriveQschLines(
       yRow,
       false
     ),
-    wire(-3800, yRow + 200, -3800, yRow + 400, gsr3),
-    netLabel(-3800, yRow + 400, gsr3),
+    ...qsymGateDriverOut(`R_GSR3${suffix}`, '2.2', `${gsr3}_drv`, gsr3, -3800, yRow),
     wire(-3800, yRow - 200, -3800, yRow - 400, sk3Fb),
     netLabel(-3800, yRow - 400, sk3Fb),
 
@@ -1013,8 +1026,7 @@ function buildDcDcSrGateDriveQschLines(
       yRow,
       false
     ),
-    wire(-400, yRow + 200, -400, yRow + 400, gsr4),
-    netLabel(-400, yRow + 400, gsr4),
+    ...qsymGateDriverOut(`R_GSR4${suffix}`, '2.2', `${gsr4}_drv`, gsr4, -400, yRow),
     wire(-400, yRow - 200, -400, yRow - 400, sk4Fb),
     netLabel(-400, yRow - 400, sk4Fb),
   ];
@@ -1664,8 +1676,7 @@ function buildDcDcQsch(
         -1400,
         false
       ),
-      wire(-5200, -1200, -5200, -1000, 'g1'),
-      netLabel(-5200, -1000, 'g1'),
+      ...qsymGateDriverOut('R_G1', '3.3', 'g1_drv', 'g1', -5200, -1400),
       wire(-5200, -1600, -5200, -1800, sk1),
       netLabel(-5200, -1800, sk1),
 
@@ -1676,8 +1687,7 @@ function buildDcDcQsch(
         -1400,
         false
       ),
-      wire(-1200, -1200, -1200, -1000, 'g2'),
-      netLabel(-1200, -1000, 'g2'),
+      ...qsymGateDriverOut('R_G2', '3.3', 'g2_drv', 'g2', -1200, -1400),
       wire(-1200, -1600, -1200, -1800, sk2),
       netLabel(-1200, -1800, sk2)
     );
@@ -1691,8 +1701,7 @@ function buildDcDcQsch(
           -2700,
           false
         ),
-        wire(-5200, -2500, -5200, -2300, 'g3'),
-        netLabel(-5200, -2300, 'g3'),
+        ...qsymGateDriverOut('R_G3', '3.3', 'g3_drv', 'g3', -5200, -2700),
         wire(-5200, -2900, -5200, -3100, sk3),
         netLabel(-5200, -3100, sk3),
 
@@ -1703,8 +1712,7 @@ function buildDcDcQsch(
           -2700,
           false
         ),
-        wire(-1200, -2500, -1200, -2300, 'g4'),
-        netLabel(-1200, -2300, 'g4'),
+        ...qsymGateDriverOut('R_G4', '3.3', 'g4_drv', 'g4', -1200, -2700),
         wire(-1200, -2900, -1200, -3100, sk4),
         netLabel(-1200, -3100, sk4)
       );
@@ -1721,14 +1729,12 @@ function buildDcDcQsch(
 
     lines.push(
       ...qsymV('V_G1', `PULSE(0 ${vgsDrv} 0 15n 15n {TON} {TSW})`, -5400, -1400, 0, false),
-      wire(-5400, -1200, -5400, -1000, 'g1'),
-      netLabel(-5400, -1000, 'g1'),
+      ...qsymGateDriverOut('R_G1', '3.3', 'g1_drv', 'g1', -5400, -1400),
       wire(-5400, -1600, -5400, -1800, sk1),
       netLabel(-5400, -1800, sk1),
 
       ...qsymV('V_G2', `PULSE(0 ${vgsDrv} {THALF} 15n 15n {TON} {TSW})`, -1600, -1400, 0, false),
-      wire(-1600, -1200, -1600, -1000, 'g2'),
-      netLabel(-1600, -1000, 'g2'),
+      ...qsymGateDriverOut('R_G2', '3.3', 'g2_drv', 'g2', -1600, -1400),
       wire(-1600, -1600, -1600, -1800, sk2),
       netLabel(-1600, -1800, sk2),
 
@@ -1751,8 +1757,7 @@ function buildDcDcQsch(
         -2700,
         false
       ),
-      wire(-4600, -2500, -4600, -2300, 'g3'),
-      netLabel(-4600, -2300, 'g3'),
+      ...qsymGateDriverOut('R_G3', '3.3', 'g3_drv', 'g3', -4600, -2700),
       wire(-4600, -2900, -4600, -3100, sk3),
       netLabel(-4600, -3100, sk3),
 
@@ -1763,8 +1768,7 @@ function buildDcDcQsch(
         -2700,
         false
       ),
-      wire(-800, -2500, -800, -2300, 'g4'),
-      netLabel(-800, -2300, 'g4'),
+      ...qsymGateDriverOut('R_G4', '3.3', 'g4_drv', 'g4', -800, -2700),
       wire(-800, -2900, -800, -3100, sk4),
       netLabel(-800, -3100, sk4),
       ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100, '', secHasKelvin)
@@ -1784,14 +1788,12 @@ function buildDcDcQsch(
         netLabel(-10600, -5900, 'GND'),
 
         ...qsymV('V_G1_2', `PULSE(0 ${vgsDrv} {0.25*TSW} 15n 15n {TON} {TSW})`, -8400, -5500, 0, false),
-        wire(-8400, -5300, -8400, -5100, 'g1_2'),
-        netLabel(-8400, -5100, 'g1_2'),
+        ...qsymGateDriverOut('R_G1_2', '3.3', 'g1_2_drv', 'g1_2', -8400, -5500),
         wire(-8400, -5700, -8400, -5900, sk1_2),
         netLabel(-8400, -5900, sk1_2),
 
         ...qsymV('V_G2_2', `PULSE(0 ${vgsDrv} {0.75*TSW} 15n 15n {TON} {TSW})`, -6400, -5500, 0, false),
-        wire(-6400, -5300, -6400, -5100, 'g2_2'),
-        netLabel(-6400, -5100, 'g2_2'),
+        ...qsymGateDriverOut('R_G2_2', '3.3', 'g2_2_drv', 'g2_2', -6400, -5500),
         wire(-6400, -5700, -6400, -5900, sk2_2),
         netLabel(-6400, -5900, sk2_2),
 
@@ -1802,8 +1804,7 @@ function buildDcDcQsch(
           -5500,
           false
         ),
-        wire(-4200, -5300, -4200, -5100, 'g3_2'),
-        netLabel(-4200, -5100, 'g3_2'),
+        ...qsymGateDriverOut('R_G3_2', '3.3', 'g3_2_drv', 'g3_2', -4200, -5500),
         wire(-4200, -5700, -4200, -5900, sk3_2),
         netLabel(-4200, -5900, sk3_2),
 
@@ -1814,8 +1815,7 @@ function buildDcDcQsch(
           -5500,
           false
         ),
-        wire(-400, -5300, -400, -5100, 'g4_2'),
-        netLabel(-400, -5100, 'g4_2'),
+        ...qsymGateDriverOut('R_G4_2', '3.3', 'g4_2_drv', 'g4_2', -400, -5500),
         wire(-400, -5700, -400, -5900, sk4_2),
         netLabel(-400, -5900, sk4_2),
         ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -6800, '_2', secHasKelvin)
@@ -1922,7 +1922,7 @@ function buildDcDcQsch(
       1
     ),
     directiveText(11000, -2060, `.ic V(v_out)={VOUT_REF*0.98} V(comp_node)={D_INIT*4.0}`, 1),
-    directiveText(11000, -2380, '.options reltol=1m gmin=1e-10 abstol=1e-9', 1),
+    directiveText(11000, -2380, '.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear', 1),
     directiveText(11000, -2700, `.tran 0 ${tStop_us}u 0 ${maxStep}`, 1),
     directiveText(
       11000,
@@ -2039,14 +2039,12 @@ function buildDcDcCblockQsch(
 
     // Isolated gate driver buffers (1400-unit spacing, clean horizontal labels)
     ...qsymBv('B_G1', 'V=V(pwm_a_hi)', 200, -1500),
-    wire(200, -1300, 200, -1100, 'g1'),
-    netLabel(200, -1100, 'g1'),
+    ...qsymGateDriverOut('R_G1', '3.3', 'g1_drv', 'g1', 200, -1500),
     wire(200, -1700, 200, -1900, sk1),
     netLabel(200, -1900, sk1),
 
     ...qsymBv('B_G2', 'V=V(pwm_a_lo)', 200, -2600),
-    wire(200, -2400, 200, -2200, 'g2'),
-    netLabel(200, -2200, 'g2'),
+    ...qsymGateDriverOut('R_G2', '3.3', 'g2_drv', 'g2', 200, -2600),
     wire(200, -2800, 200, -3000, sk2),
     netLabel(200, -3000, sk2),
   ];
@@ -2054,14 +2052,12 @@ function buildDcDcCblockQsch(
   if (state.topology !== 'llc-hb') {
     lines.push(
       ...qsymBv('B_G3', 'V=V(pwm_b_hi)', 1800, -1500),
-      wire(1800, -1300, 1800, -1100, 'g3'),
-      netLabel(1800, -1100, 'g3'),
+      ...qsymGateDriverOut('R_G3', '3.3', 'g3_drv', 'g3', 1800, -1500),
       wire(1800, -1700, 1800, -1900, sk3),
       netLabel(1800, -1900, sk3),
 
       ...qsymBv('B_G4', 'V=V(pwm_b_lo)', 1800, -2600),
-      wire(1800, -2400, 1800, -2200, 'g4'),
-      netLabel(1800, -2200, 'g4'),
+      ...qsymGateDriverOut('R_G4', '3.3', 'g4_drv', 'g4', 1800, -2600),
       wire(1800, -2800, 1800, -3000, sk4),
       netLabel(1800, -3000, sk4)
     );
@@ -2073,26 +2069,22 @@ function buildDcDcCblockQsch(
       ? [
           ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -5400, '_2', secHasKelvin),
           ...qsymBv('B_G1_2', 'V=V(pwm_a_hi)', 1200, -5400),
-          wire(1200, -5200, 1200, -5000, 'g1_2'),
-          netLabel(1200, -5000, 'g1_2'),
+          ...qsymGateDriverOut('R_G1_2', '3.3', 'g1_2_drv', 'g1_2', 1200, -5400),
           wire(1200, -5600, 1200, -5800, useKelvinPri ? 'sk1_2' : 'sw_a_2'),
           netLabel(1200, -5800, useKelvinPri ? 'sk1_2' : 'sw_a_2'),
 
           ...qsymBv('B_G2_2', 'V=V(pwm_a_lo)', 1200, -6500),
-          wire(1200, -6300, 1200, -6100, 'g2_2'),
-          netLabel(1200, -6100, 'g2_2'),
+          ...qsymGateDriverOut('R_G2_2', '3.3', 'g2_2_drv', 'g2_2', 1200, -6500),
           wire(1200, -6700, 1200, -6900, useKelvinPri ? 'sk2_2' : 'GND'),
           netLabel(1200, -6900, useKelvinPri ? 'sk2_2' : 'GND'),
 
           ...qsymBv('B_G3_2', 'V=V(pwm_b_hi)', 2800, -5400),
-          wire(2800, -5200, 2800, -5000, 'g3_2'),
-          netLabel(2800, -5000, 'g3_2'),
+          ...qsymGateDriverOut('R_G3_2', '3.3', 'g3_2_drv', 'g3_2', 2800, -5400),
           wire(2800, -5600, 2800, -5800, useKelvinPri ? 'sk3_2' : 'sw_b_2'),
           netLabel(2800, -5800, useKelvinPri ? 'sk3_2' : 'sw_b_2'),
 
           ...qsymBv('B_G4_2', 'V=V(pwm_b_lo)', 2800, -6500),
-          wire(2800, -6300, 2800, -6100, 'g4_2'),
-          netLabel(2800, -6100, 'g4_2'),
+          ...qsymGateDriverOut('R_G4_2', '3.3', 'g4_2_drv', 'g4_2', 2800, -6500),
           wire(2800, -6700, 2800, -6900, useKelvinPri ? 'sk4_2' : 'GND'),
           netLabel(2800, -6900, useKelvinPri ? 'sk4_2' : 'GND'),
         ]
@@ -2125,7 +2117,7 @@ function buildDcDcCblockQsch(
       1
     ),
     directiveText(3800, -1840, `.ic V(v_out)={VOUT_REF*0.98}`, 1),
-    directiveText(3800, -2160, '.options reltol=1m gmin=1e-10 abstol=1e-9', 1),
+    directiveText(3800, -2160, '.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear', 1),
     directiveText(3800, -2480, `.tran 0 ${tStop_us}u 0 ${maxStep}`, 1),
     directiveText(
       3800,
@@ -2626,7 +2618,7 @@ function buildAcDcQsch(
       1
     ),
     directiveText(6200, -1740, `.ic V(v_dc)=${state.Vdc_bus_V.toFixed(1)}`, 1),
-    directiveText(6200, -2060, '.options reltol=1m gmin=1e-10 abstol=1e-9', 1),
+    directiveText(6200, -2060, '.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear', 1),
     directiveText(6200, -2380, `.tran 0 ${tStop_ms}m 0 250n`, 1),
     directiveText(6200, -2700, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`, 1),
     directiveText(
@@ -2756,7 +2748,7 @@ function buildAcDcCblockQsch(
       1
     ),
     directiveText(1200, -1740, `.ic V(v_dc)=${state.Vdc_bus_V.toFixed(1)}`, 1),
-    directiveText(1200, -2060, '.options reltol=1m gmin=1e-10 abstol=1e-9', 1),
+    directiveText(1200, -2060, '.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear', 1),
     directiveText(1200, -2380, `.tran 0 ${tStop_ms}m 0 250n`, 1),
     directiveText(1200, -2700, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`, 1),
     directiveText(
@@ -3480,7 +3472,7 @@ export function generateCombinedSystemQspiceBundle(
         `.ic V(v_dc)=${acdcState.Vdc_bus_V.toFixed(1)} V(v_out)=${(dcdcState.Vout_V * 0.98).toFixed(2)} V(comp_node)={D_INIT*4.0}`,
         1
       ),
-      directiveText(10000, dirTopY - 1280, '.options reltol=1m gmin=1e-10 abstol=1e-9', 1),
+      directiveText(10000, dirTopY - 1280, '.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear', 1),
       directiveText(
         10000,
         dirTopY - 1600,

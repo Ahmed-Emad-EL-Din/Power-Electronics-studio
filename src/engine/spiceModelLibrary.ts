@@ -224,7 +224,8 @@ function buildInfineonCoolSiC650VL0Model(
   const dmosRb = (0.01 / fpar130).toExponential(4);
   const mvdrKp = (245 * fpar130).toFixed(2);
   const cds1 = (48e-12 * fpar131).toExponential(3);
-  const cox = (0.5e-9 * fpar131).toExponential(3);
+  const cgdMin = (12e-12 * fpar131).toExponential(3);
+  const cgdOx = (0.488e-9 * fpar131).toExponential(3);
   const cgs = (2.1e-9 * fpar131).toExponential(3);
   const dbtCjo = (2.31e-9 * fpar131).toExponential(3);
   const dgdCjo = (0.5e-9 * fpar131).toExponential(3);
@@ -234,13 +235,12 @@ function buildInfineonCoolSiC650VL0Model(
   const pkg = spec.packageType ?? 'PG-TO247-4';
 
   const lines = [
-    `* Official Manufacturer SPICE L0 Model: ${mfg} ${spec.id} (IFX_CoolSiC_Gen1_650V.lib)`,
+    `* Manufacturer SPICE L0 Model: ${mfg} ${spec.id} (IFX_CoolSiC_Gen1_650V.lib, smooth Cgd)`,
     `* Package: ${pkg} (4-pin Kelvin Source: d g s s_k, ${spec.Vds_max_V}V, ${spec.Rds_on_25C_mOhm}mOhm @ 25C${par > 1 ? ` x${par} parallel` : ''})`,
     `* Datasheet Ref: ${spec.datasheetSummary ?? spec.name}`,
     `.SUBCKT ${techSubckt} dd g s`,
     `.MODEL ${techSubckt}_DMOS NMOS(GAMMA=0 IS=${dmosIs} RS=0 RB=${dmosRb} KP=${dmosKp} VTO=7.5 THETA=0 VMAX=1.5e5 ETA=0 LEVEL=3)`,
     `.MODEL ${techSubckt}_MVDR NMOS(KP=${mvdrKp} VTO=-1 LAMBDA=0.5 LEVEL=1)`,
-    `.MODEL ${techSubckt}_SW NMOS(VTO=0.0 KP=10 LEVEL=1)`,
     `.MODEL ${techSubckt}_DBT D(IS=1E-20 BV=715 M=0.53 CJO=${dbtCjo} VJ=2.4 N=20 LEVEL=1)`,
     `.MODEL ${techSubckt}_DGD D(IS=1E-20 M=0.6 CJO=${dgdCjo} VJ=1.2 LEVEL=1)`,
     `Rs s s2 ${rs}`,
@@ -251,17 +251,13 @@ function buildInfineonCoolSiC650VL0Model(
     `Rx d2a d1a 1m`,
     `Cds1 s2 d2 ${cds1}`,
     `Dbd s2 d2 ${techSubckt}_DBT`,
-    `Maux g2 c a a ${techSubckt}_SW`,
-    `Maux2 b d g2 g2 ${techSubckt}_SW`,
-    `Eaux c a d2 g2 1`,
-    `Eaux2 d g2 d2 g2 -1`,
-    `Cox b d2 ${cox}`,
-    `Rpar b d2 1Meg`,
-    `Dgd a d2 ${techSubckt}_DGD`,
-    `Rpar2 d2 a 10Meg`,
+    `C_GDMIN d2 g2 ${cgdMin}`,
+    `C_GDOX g2 gd_mid ${cgdOx}`,
+    `D_GD gd_mid d2 ${techSubckt}_DGD`,
+    `R_GDOX gd_mid d2 100Meg`,
     `Cgs g2 s2 ${cgs}`,
-    `RDIBL1 d2 m1 500G`,
-    `RDIBL2 m1 s2 3G`,
+    `RDIBL1 d2 m1 500Meg`,
+    `RDIBL2 m1 s2 3Meg`,
     `Einv m2 s2 m1 s2 -1`,
     `Edibl g3 s2 g2 m2 1`,
     `.ENDS ${techSubckt}`,
@@ -274,7 +270,7 @@ function buildInfineonCoolSiC650VL0Model(
     `R_SS s ss 1.0`,
     `R_SSK s_k sk1 ${rssk}`,
     `L_SSK sk1 ss ${lssk}`,
-    `R_SSKCON s_k sk1 1.0`,
+    `R_SSKCON sk1 ss 1.0`,
     `X1 dd gg ss ${techSubckt}`,
     `.ENDS ${subcktName}`,
     `* 3-pin schematic symbol compatibility wrapper (ties Kelvin s_k to power s)`,
@@ -310,13 +306,16 @@ function buildInfineonOptiMOS3200VL0Model(
   const dieSubckt = par > 1 ? `${subcktName}_DIE` : subcktName;
 
   const lines = [
-    `* Official Manufacturer SPICE L0 Model: ${mfg} ${spec.id} (OptiMOS3_200V_Spice.lib)`,
+    `* Manufacturer SPICE L0 Model: ${mfg} ${spec.id} (OptiMOS3_200V_Spice.lib, smooth Cgd)`,
     `* Package: ${pkg} (3-pin: d g s, ${spec.Vds_max_V}V, ${spec.Rds_on_25C_mOhm}mOhm max @ 25C${par > 1 ? ` x${par} parallel` : ''})`,
     `* Datasheet Ref: ${spec.datasheetSummary ?? spec.name}`,
     `.SUBCKT ${dieSubckt} d g s`,
     `L_G g g1 4n`,
+    `R_GG g g1 5`,
     `L_D d d1 2.5n`,
+    `R_DD d d1 5`,
     `L_S s s1 1.8n`,
+    `R_SS s s1 5`,
     `R_S s1 s2 878u`,
     `R_G g1 g2 2.3`,
     `M1 d2 g2 s2 s2 ${dieSubckt}_DMOS L=1u W=1u`,
@@ -331,18 +330,13 @@ function buildInfineonOptiMOS3200VL0Model(
     `Dbd1 s3 d2 ${dieSubckt}_DBT1`,
     `.MODEL ${dieSubckt}_DBT1 D(BV=1000 M=0.45 CJO=5.33n VJ=0.9)`,
     `Dbody2 s2 21 ${dieSubckt}_DBODY`,
-    `.MODEL ${dieSubckt}_DBODY D(IS=50.7p N=1.12 RS=0.02u EG=1.12 TT=120n)`,
+    `.MODEL ${dieSubckt}_DBODY D(IS=50.7p N=1.12 RS=1m EG=1.12 TT=120n)`,
     `Rdiode d1 21 1.13m TC1=3m`,
-    `.MODEL ${dieSubckt}_SW NMOS(VTO=0 KP=10 LEVEL=1)`,
-    `Maux g2 c a a ${dieSubckt}_SW`,
-    `Maux2 b d g2 g2 ${dieSubckt}_SW`,
-    `Eaux c a d2 g2 1`,
-    `Eaux2 d g2 d2 g2 -1`,
-    `Cox b d2 0.8n`,
-    `.MODEL ${dieSubckt}_DGD D(M=0.8 CJO=0.8n VJ=0.5)`,
-    `Rpar b d2 1Meg`,
-    `Dgd a d2 ${dieSubckt}_DGD`,
-    `Rpar2 d2 a 10Meg`,
+    `.MODEL ${dieSubckt}_DGD D(IS=1e-18 M=0.8 CJO=0.8n VJ=0.5)`,
+    `C_GDMIN d2 g2 8p`,
+    `C_GDOX g2 gd_mid 792p`,
+    `D_GD gd_mid d2 ${dieSubckt}_DGD`,
+    `R_GDOX gd_mid d2 100Meg`,
     `Cgs g2 s2 5.33n`,
     `.ENDS ${dieSubckt}`,
   ];
