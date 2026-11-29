@@ -467,4 +467,104 @@ describe('Power Electronics Studio — Automated UI, Button, Theme & Code-Splitt
     });
     host.remove();
   });
+
+  it('Switching DC-DC secondary rectification (SR <-> Diode) auto-selects secDeviceId when unlocked and strictly preserves it when locked', async () => {
+    window.localStorage.clear();
+    window.localStorage.setItem('pe-studio-theme-mode', 'light');
+    window.history.replaceState(null, '', '/');
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(React.createElement(App));
+    });
+    await flushAsync(150);
+
+    // Open collapsible Parameters sidebar if collapsed in narrow/JSDOM viewport
+    const openParamsBtn = host.querySelector('button[title="Open Parameters Panel"]') as HTMLButtonElement | null;
+    if (openParamsBtn) {
+      await act(async () => {
+        openParamsBtn.click();
+      });
+      await flushAsync(60);
+    }
+
+    // Verify SR2/SR4 vertical drain-contact wires terminate flush at y=242 in sync-fet mode (no 3.3px gap)
+    const hasLine = (x: number, y1: number, y2: number) =>
+      Array.from(host.querySelectorAll('svg line')).some(
+        (ln) =>
+          ln.getAttribute('x1') === String(x) &&
+          ln.getAttribute('x2') === String(x) &&
+          ln.getAttribute('y1') === String(y1) &&
+          ln.getAttribute('y2') === String(y2)
+      );
+    assert.ok(hasLine(685, 136, 242), 'SR2 drain wire must reach y=242 in sync-fet mode');
+    assert.ok(hasLine(755, 136, 242), 'SR4 drain wire must reach y=242 in sync-fet mode');
+
+    // Expand "Devices, Magnetics & Winding" sidebar section to inspect Secondary Rectifier & its lock
+    const devSectionBtn = findButtonByText(host, 'Devices, Magnetics & Winding');
+    assert.ok(devSectionBtn, 'expected Devices, Magnetics & Winding sidebar toggle');
+    await act(async () => {
+      devSectionBtn.click();
+    });
+    await flushAsync(60);
+
+    const getSecSelect = () => {
+      const selects = Array.from(host.querySelectorAll('select'));
+      return selects.find((s) =>
+        Array.from(s.options).some((o) => o.value === 'IPP110N20N3') &&
+        Array.from(s.options).some((o) => o.value === 'C4D20120D')
+      );
+    };
+
+    const secSelect = getSecSelect();
+    assert.ok(secSelect, 'expected Secondary Rectifier <select> in DC-DC Workbench');
+    const getSecValue = () => getSecSelect()!.value;
+    assert.equal(getSecValue(), 'IPP110N20N3', 'default sync-fet preset uses IPP110N20N3');
+
+    // 1. Unlocked: switch to Schottky Diode -> secDeviceId must auto-switch to a SiC Schottky diode
+    const diodeBtn = findButtonByText(host, 'Schottky Diode');
+    assert.ok(diodeBtn, 'expected Schottky Diode toggle button');
+    await act(async () => {
+      diodeBtn.click();
+    });
+    await flushAsync(80);
+    assert.ok(
+      getSecValue() === 'C4D20120D' || getSecValue() === 'STPSC10H065DY',
+      `expected auto-selected SiC Schottky diode, got ${getSecValue()}`
+    );
+
+    // 2. Unlocked: switch back to Sync MOSFET (SR) -> secDeviceId must auto-switch back to an SR MOSFET
+    const srBtn = findButtonByText(host, 'Sync MOSFET (SR)');
+    assert.ok(srBtn, 'expected Sync MOSFET (SR) toggle button');
+    await act(async () => {
+      srBtn.click();
+    });
+    await flushAsync(80);
+    assert.notEqual(getSecValue(), 'C4D20120D');
+    assert.notEqual(getSecValue(), 'STPSC10H065DY');
+    const selectedSrId = getSecValue();
+
+    // 3. Lock Sec Device -> switching to Schottky Diode MUST NOT change secDeviceId
+    const lockSecBtn = host.querySelector('button[aria-label="Lock Sec Device"]') as HTMLButtonElement | null;
+    assert.ok(lockSecBtn, 'expected Lock Sec Device button');
+    await act(async () => {
+      lockSecBtn.click();
+    });
+    await flushAsync(40);
+    assert.ok(host.querySelector('button[aria-label="Unlock Sec Device"]'), 'Sec Device should now be locked');
+
+    await act(async () => {
+      diodeBtn.click();
+    });
+    await flushAsync(80);
+    assert.equal(getSecValue(), selectedSrId, 'Locked Sec Device must NEVER be changed when switching rectMode');
+
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+  });
 });

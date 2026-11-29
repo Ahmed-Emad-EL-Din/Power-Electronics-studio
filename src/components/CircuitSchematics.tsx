@@ -977,7 +977,7 @@ const DcDcSchematicSvgContent: React.FC<{
                 ) : (
                   <DiodeSymbol x={685} y={118} dir="up" isSchottky label="D1" color="#10b981" />
                 )}
-                <line x1="685" y1="136" x2="685" y2="238" stroke="currentColor" strokeWidth="1.6" />
+                <line x1="685" y1="136" x2="685" y2={isSync ? 242 : 238} stroke="currentColor" strokeWidth="1.6" />
                 {isSync ? (
                   <MosfetSymbol x={685} y={260} label="SR2" color="#10b981" scale={0.85} />
                 ) : (
@@ -992,7 +992,7 @@ const DcDcSchematicSvgContent: React.FC<{
                 ) : (
                   <DiodeSymbol x={755} y={118} dir="up" isSchottky label="D3" color="#10b981" />
                 )}
-                <line x1="755" y1="136" x2="755" y2="238" stroke="currentColor" strokeWidth="1.6" />
+                <line x1="755" y1="136" x2="755" y2={isSync ? 242 : 238} stroke="currentColor" strokeWidth="1.6" />
                 {isSync ? (
                   <MosfetSymbol
                     x={755}

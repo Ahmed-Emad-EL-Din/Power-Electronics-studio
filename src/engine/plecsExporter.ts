@@ -606,92 +606,267 @@ function appendDcDcStageBlocks(params: {
   );
 
   // Zone D: Secondary Rectifier + Output Inductor + Hybrid Cout Bank + Load
+  const useSrMosfet = state.rectMode === 'sync-fet' && res.secDevice.tech !== 'SiC Schottky';
   const xSec = xTank + 615;
-  blocks.push(
-    {
-      blockType: 'Reference',
-      name: 'GND_SEC',
-      x: xSec + 130,
-      y: topY + 380,
-      direction: 'down',
-    },
-    {
-      blockType: 'Diode',
-      name: 'D_SEC1',
-      x: xSec,
-      y: topY + 60,
-      direction: 'right',
-      params: [
-        { variable: 'Vf', value: state.rectMode === 'sync-fet' ? '0.15' : '0.65' },
-        { variable: 'Ron', value: 'Rsec_on', show: 'off' },
-      ],
-    },
-    {
-      blockType: 'Diode',
-      name: 'D_SEC2',
-      x: xSec,
-      y: topY + 260,
-      direction: 'right',
-      params: [
-        { variable: 'Vf', value: state.rectMode === 'sync-fet' ? '0.15' : '0.65' },
-        { variable: 'Ron', value: 'Rsec_on', show: 'off' },
-      ],
-    },
-    {
-      blockType: 'Diode',
-      name: 'D_SEC3',
-      x: xSec + 130,
-      y: topY + 60,
-      direction: 'up',
-      params: [
-        { variable: 'Vf', value: state.rectMode === 'sync-fet' ? '0.15' : '0.65' },
-        { variable: 'Ron', value: 'Rsec_on', show: 'off' },
-      ],
-    },
-    {
-      blockType: 'Diode',
-      name: 'D_SEC4',
-      x: xSec + 130,
-      y: topY + 260,
-      direction: 'up',
-      params: [
-        { variable: 'Vf', value: state.rectMode === 'sync-fet' ? '0.15' : '0.65' },
-        { variable: 'Ron', value: 'Rsec_on', show: 'off' },
-      ],
-    },
-    {
-      blockType: 'Inductor',
-      name: 'L_OUT',
-      x: xSec + 275,
-      y: topY,
-      direction: 'right',
-      params: [
-        { variable: 'L', value: 'Lo' },
-        { variable: 'I_init', value: `${res.Iout_total_A.toFixed(2)}`, show: 'off' },
-      ],
-    },
-    {
-      blockType: 'Resistor',
-      name: 'R_LO',
-      x: xSec + 395,
-      y: topY,
-      direction: 'right',
-      params: [{ variable: 'R', value: '1.5e-3', show: 'off' }],
-    }
-  );
-  conns.push(
-    { srcBlock: 'TX_HF', srcTerminal: 3, dstBlock: 'D_SEC1', dstTerminal: 1 },
-    { srcBlock: 'TX_HF', srcTerminal: 3, dstBlock: 'D_SEC3', dstTerminal: 2 },
-    { srcBlock: 'TX_HF', srcTerminal: 4, dstBlock: 'D_SEC2', dstTerminal: 1 },
-    { srcBlock: 'TX_HF', srcTerminal: 4, dstBlock: 'D_SEC4', dstTerminal: 2 },
-    { srcBlock: 'D_SEC1', srcTerminal: 2, dstBlock: 'L_OUT', dstTerminal: 1 },
-    { srcBlock: 'D_SEC2', srcTerminal: 2, dstBlock: 'L_OUT', dstTerminal: 1 },
-    { srcBlock: 'D_SEC3', srcTerminal: 1, dstBlock: 'GND_SEC', dstTerminal: 1 },
-    { srcBlock: 'D_SEC4', srcTerminal: 1, dstBlock: 'GND_SEC', dstTerminal: 1 },
-    { srcBlock: 'L_OUT', srcTerminal: 2, dstBlock: 'R_LO', dstTerminal: 1 }
-  );
+  const gndSecX = useSrMosfet ? xSec + 170 : xSec + 130;
+  blocks.push({
+    blockType: 'Reference',
+    name: 'GND_SEC',
+    x: gndSecX,
+    y: topY + 380,
+    direction: 'down',
+  });
 
-  const xOutCaps = xSec + 525;
+  if (useSrMosfet) {
+    const vfBody = (res.secDevice.Vsd_V ?? 0.9).toFixed(2);
+    blocks.push(
+      {
+        blockType: 'Mosfet',
+        name: 'Q_SR1',
+        x: xSec,
+        y: topY + 60,
+        direction: 'up',
+        params: [
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+          { variable: 's_init', value: '0', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Diode',
+        name: 'D_SR1',
+        x: xSec + 75,
+        y: topY + 60,
+        direction: 'right',
+        params: [
+          { variable: 'Vf', value: vfBody, show: 'off' },
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Mosfet',
+        name: 'Q_SR2',
+        x: xSec,
+        y: topY + 260,
+        direction: 'down',
+        params: [
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+          { variable: 's_init', value: '0', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Diode',
+        name: 'D_SR2',
+        x: xSec + 75,
+        y: topY + 260,
+        direction: 'up',
+        params: [
+          { variable: 'Vf', value: vfBody, show: 'off' },
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Mosfet',
+        name: 'Q_SR3',
+        x: xSec + 170,
+        y: topY + 60,
+        direction: 'up',
+        params: [
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+          { variable: 's_init', value: '0', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Diode',
+        name: 'D_SR3',
+        x: xSec + 245,
+        y: topY + 60,
+        direction: 'right',
+        params: [
+          { variable: 'Vf', value: vfBody, show: 'off' },
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Mosfet',
+        name: 'Q_SR4',
+        x: xSec + 170,
+        y: topY + 260,
+        direction: 'down',
+        params: [
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+          { variable: 's_init', value: '0', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Diode',
+        name: 'D_SR4',
+        x: xSec + 245,
+        y: topY + 260,
+        direction: 'up',
+        params: [
+          { variable: 'Vf', value: vfBody, show: 'off' },
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Voltmeter',
+        name: 'VM_SEC',
+        x: xSec,
+        y: topY + 380,
+        direction: 'down',
+      },
+      {
+        blockType: 'Relay',
+        name: 'SR_DRV',
+        x: xSec + 95,
+        y: topY + 470,
+        direction: 'right',
+        params: [
+          { variable: 'OnSwitch', value: '0.5', show: 'off' },
+          { variable: 'OffSwitch', value: '0.1', show: 'off' },
+          { variable: 'OutOn', value: '1', show: 'off' },
+          { variable: 'OutOff', value: '0', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'LogicalOperator',
+        name: 'NOT_SR',
+        x: xSec + 225,
+        y: topY + 470,
+        direction: 'right',
+        params: [{ variable: 'Operator', value: 'NOT', show: 'off' }],
+      },
+      {
+        blockType: 'Inductor',
+        name: 'L_OUT',
+        x: xSec + 380,
+        y: topY,
+        direction: 'right',
+        params: [
+          { variable: 'L', value: 'Lo' },
+          { variable: 'I_init', value: `${res.Iout_total_A.toFixed(2)}`, show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Resistor',
+        name: 'R_LO',
+        x: xSec + 500,
+        y: topY,
+        direction: 'right',
+        params: [{ variable: 'R', value: '1.5e-3', show: 'off' }],
+      }
+    );
+    conns.push(
+      { srcBlock: 'TX_HF', srcTerminal: 3, dstBlock: 'Q_SR1', dstTerminal: 2 },
+      { srcBlock: 'TX_HF', srcTerminal: 3, dstBlock: 'D_SR1', dstTerminal: 1 },
+      { srcBlock: 'Q_SR1', srcTerminal: 1, dstBlock: 'L_OUT', dstTerminal: 1 },
+      { srcBlock: 'D_SR1', srcTerminal: 2, dstBlock: 'L_OUT', dstTerminal: 1 },
+
+      { srcBlock: 'TX_HF', srcTerminal: 3, dstBlock: 'Q_SR2', dstTerminal: 1 },
+      { srcBlock: 'TX_HF', srcTerminal: 3, dstBlock: 'D_SR2', dstTerminal: 2 },
+      { srcBlock: 'Q_SR2', srcTerminal: 2, dstBlock: 'GND_SEC', dstTerminal: 1 },
+      { srcBlock: 'D_SR2', srcTerminal: 1, dstBlock: 'GND_SEC', dstTerminal: 1 },
+
+      { srcBlock: 'TX_HF', srcTerminal: 4, dstBlock: 'Q_SR3', dstTerminal: 2 },
+      { srcBlock: 'TX_HF', srcTerminal: 4, dstBlock: 'D_SR3', dstTerminal: 1 },
+      { srcBlock: 'Q_SR3', srcTerminal: 1, dstBlock: 'L_OUT', dstTerminal: 1 },
+      { srcBlock: 'D_SR3', srcTerminal: 2, dstBlock: 'L_OUT', dstTerminal: 1 },
+
+      { srcBlock: 'TX_HF', srcTerminal: 4, dstBlock: 'Q_SR4', dstTerminal: 1 },
+      { srcBlock: 'TX_HF', srcTerminal: 4, dstBlock: 'D_SR4', dstTerminal: 2 },
+      { srcBlock: 'Q_SR4', srcTerminal: 2, dstBlock: 'GND_SEC', dstTerminal: 1 },
+      { srcBlock: 'D_SR4', srcTerminal: 1, dstBlock: 'GND_SEC', dstTerminal: 1 },
+
+      { srcBlock: 'TX_HF', srcTerminal: 3, dstBlock: 'VM_SEC', dstTerminal: 1 },
+      { srcBlock: 'TX_HF', srcTerminal: 4, dstBlock: 'VM_SEC', dstTerminal: 2 },
+      { type: 'Signal', srcBlock: 'VM_SEC', srcTerminal: 3, dstBlock: 'SR_DRV', dstTerminal: 1 },
+      { type: 'Signal', srcBlock: 'SR_DRV', srcTerminal: 1, dstBlock: 'Q_SR1', dstTerminal: 3 },
+      { type: 'Signal', srcBlock: 'SR_DRV', srcTerminal: 1, dstBlock: 'Q_SR4', dstTerminal: 3 },
+      { type: 'Signal', srcBlock: 'SR_DRV', srcTerminal: 1, dstBlock: 'NOT_SR', dstTerminal: 1 },
+      { type: 'Signal', srcBlock: 'NOT_SR', srcTerminal: 1, dstBlock: 'Q_SR2', dstTerminal: 3 },
+      { type: 'Signal', srcBlock: 'NOT_SR', srcTerminal: 1, dstBlock: 'Q_SR3', dstTerminal: 3 },
+      { srcBlock: 'L_OUT', srcTerminal: 2, dstBlock: 'R_LO', dstTerminal: 1 }
+    );
+  } else {
+    blocks.push(
+      {
+        blockType: 'Diode',
+        name: 'D_SEC1',
+        x: xSec,
+        y: topY + 60,
+        direction: 'right',
+        params: [
+          { variable: 'Vf', value: '0.65' },
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Diode',
+        name: 'D_SEC2',
+        x: xSec,
+        y: topY + 260,
+        direction: 'right',
+        params: [
+          { variable: 'Vf', value: '0.65' },
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Diode',
+        name: 'D_SEC3',
+        x: xSec + 130,
+        y: topY + 60,
+        direction: 'up',
+        params: [
+          { variable: 'Vf', value: '0.65' },
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Diode',
+        name: 'D_SEC4',
+        x: xSec + 130,
+        y: topY + 260,
+        direction: 'up',
+        params: [
+          { variable: 'Vf', value: '0.65' },
+          { variable: 'Ron', value: 'Rsec_on', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Inductor',
+        name: 'L_OUT',
+        x: xSec + 275,
+        y: topY,
+        direction: 'right',
+        params: [
+          { variable: 'L', value: 'Lo' },
+          { variable: 'I_init', value: `${res.Iout_total_A.toFixed(2)}`, show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Resistor',
+        name: 'R_LO',
+        x: xSec + 395,
+        y: topY,
+        direction: 'right',
+        params: [{ variable: 'R', value: '1.5e-3', show: 'off' }],
+      }
+    );
+    conns.push(
+      { srcBlock: 'TX_HF', srcTerminal: 3, dstBlock: 'D_SEC1', dstTerminal: 1 },
+      { srcBlock: 'TX_HF', srcTerminal: 3, dstBlock: 'D_SEC3', dstTerminal: 2 },
+      { srcBlock: 'TX_HF', srcTerminal: 4, dstBlock: 'D_SEC2', dstTerminal: 1 },
+      { srcBlock: 'TX_HF', srcTerminal: 4, dstBlock: 'D_SEC4', dstTerminal: 2 },
+      { srcBlock: 'D_SEC1', srcTerminal: 2, dstBlock: 'L_OUT', dstTerminal: 1 },
+      { srcBlock: 'D_SEC2', srcTerminal: 2, dstBlock: 'L_OUT', dstTerminal: 1 },
+      { srcBlock: 'D_SEC3', srcTerminal: 1, dstBlock: 'GND_SEC', dstTerminal: 1 },
+      { srcBlock: 'D_SEC4', srcTerminal: 1, dstBlock: 'GND_SEC', dstTerminal: 1 },
+      { srcBlock: 'L_OUT', srcTerminal: 2, dstBlock: 'R_LO', dstTerminal: 1 }
+    );
+  }
+
+  const xOutCaps = useSrMosfet ? xSec + 630 : xSec + 525;
   const coutChain = appendHybridCapBranchBlocks({
     blocks,
     conns,

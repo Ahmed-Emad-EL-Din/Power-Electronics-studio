@@ -45,6 +45,70 @@ export interface SpiceExportOverrides {
  * for the active Isolated DC-DC stage (PSFB or LLC) with exact manufacturer
  * .SUBCKT semiconductor models and floating high-side gate drive references.
  */
+function resolveDcDcSecModel(state: DcDcDesignState, res: DcDcResults): {
+  model: ReturnType<typeof generateManufacturerMosfetSubckt>;
+  isMosfet: boolean;
+} {
+  if (state.rectMode === 'sync-fet' && res.secDevice.tech !== 'SiC Schottky') {
+    return {
+      model: generateManufacturerMosfetSubckt(res.secDevice, state.nParallelSec),
+      isMosfet: true,
+    };
+  }
+  return {
+    model: generateManufacturerRectifierSubckt(res.secDevice, state.nParallelSec, state.rectMode),
+    isMosfet: false,
+  };
+}
+
+function buildDcDcSrSpiceLines(
+  txType: DcDcDesignState['txType'],
+  secSubcktName: string,
+  useSrMosfet: boolean,
+  vRectNode: string,
+  vgsParam: string,
+  suffix = ''
+): string[] {
+  const secP = `sec_p${suffix}`;
+  const secN = `sec_n${suffix}`;
+  if (!useSrMosfet) {
+    if (txType === 'center-tapped' || txType === 'current-doubler') {
+      return [
+        `XD_SR1${suffix} 0 ${secP} ${secSubcktName}`,
+        `XD_SR2${suffix} 0 ${secN} ${secSubcktName}`,
+      ];
+    }
+    return [
+      `XD_SR1${suffix} ${secP} ${vRectNode} ${secSubcktName}`,
+      `XD_SR2${suffix} 0 ${secP} ${secSubcktName}`,
+      `XD_SR3${suffix} ${secN} ${vRectNode} ${secSubcktName}`,
+      `XD_SR4${suffix} 0 ${secN} ${secSubcktName}`,
+    ];
+  }
+  const g1 = `gsr1${suffix}`;
+  const g2 = `gsr2${suffix}`;
+  const g3 = `gsr3${suffix}`;
+  const g4 = `gsr4${suffix}`;
+  if (txType === 'center-tapped' || txType === 'current-doubler') {
+    return [
+      `XQ_SR1${suffix} ${secP} ${g1} 0 ${secSubcktName}`,
+      `XQ_SR2${suffix} ${secN} ${g2} 0 ${secSubcktName}`,
+      `B_GSR1${suffix} ${g1} 0 V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
+      `B_GSR2${suffix} ${g2} 0 V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
+    ];
+  }
+  return [
+    `XQ_SR1${suffix} ${vRectNode} ${g1} ${secP} ${secSubcktName}`,
+    `XQ_SR2${suffix} ${secP} ${g2} 0 ${secSubcktName}`,
+    `XQ_SR3${suffix} ${vRectNode} ${g3} ${secN} ${secSubcktName}`,
+    `XQ_SR4${suffix} ${secN} ${g4} 0 ${secSubcktName}`,
+    `B_GSR1${suffix} ${g1} ${secP} V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
+    `B_GSR2${suffix} ${g2} 0 V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
+    `B_GSR3${suffix} ${g3} ${secN} V={${vgsParam}*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))}`,
+    `B_GSR4${suffix} ${g4} 0 V={${vgsParam}*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))}`,
+  ];
+}
+
 export function generateDcDcSpiceNetlist(
   state: DcDcDesignState,
   res: DcDcResults,
@@ -69,11 +133,7 @@ export function generateDcDcSpiceNetlist(
   const vgsDrv = Math.max(5, Math.min(20, state.Vgs_drive_V || 12));
 
   const priModel = generateManufacturerMosfetSubckt(res.priDevice, state.nParallelPri);
-  const secModel = generateManufacturerRectifierSubckt(
-    res.secDevice,
-    state.nParallelSec,
-    state.rectMode
-  );
+  const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(state, res);
 
   const n = Math.max(0.2, res.Np_actual / Math.max(1, res.Ns_actual));
   const Lpri_uH = Math.max(50, state.Lm_uH);
@@ -185,8 +245,7 @@ export function generateDcDcSpiceNetlist(
       `K_TX L_PRI L_SEC1 L_SEC2 0.9995`,
       ``,
       `* Secondary Center-Tapped Rectifier (${state.rectMode} -> ${secModel.subcktName}) & RC Snubber`,
-      `XD_SR1 0 sec_p ${secModel.subcktName}`,
-      `XD_SR2 0 sec_n ${secModel.subcktName}`,
+      ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect', 'VGS_DRV'),
       `R_SNUB sec_ct snub_mid ${rSnubStr}`,
       `C_SNUB snub_mid 0 ${cSnubStr}`,
       `L_OUT sec_ct v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
@@ -199,8 +258,7 @@ export function generateDcDcSpiceNetlist(
       `K_TX L_PRI L_SEC1 0.9995`,
       ``,
       `* Secondary Current-Doubler Rectifier (${state.rectMode} -> ${secModel.subcktName}) & RC Snubbers`,
-      `XD_SR1 0 sec_p ${secModel.subcktName}`,
-      `XD_SR2 0 sec_n ${secModel.subcktName}`,
+      ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect', 'VGS_DRV'),
       `R_SNUB1 sec_p snub_p ${rSnubStr}`,
       `C_SNUB1 snub_p 0 ${cSnubStr}`,
       `R_SNUB2 sec_n snub_n ${rSnubStr}`,
@@ -216,10 +274,7 @@ export function generateDcDcSpiceNetlist(
       `K_TX L_PRI L_SEC1 0.9995`,
       ``,
       `* Secondary Full-Bridge Rectifier (${state.rectMode} -> ${secModel.subcktName}) & RC Snubber`,
-      `XD_SR1 sec_p v_rect ${secModel.subcktName}`,
-      `XD_SR2 0 sec_p ${secModel.subcktName}`,
-      `XD_SR3 sec_n v_rect ${secModel.subcktName}`,
-      `XD_SR4 0 sec_n ${secModel.subcktName}`,
+      ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect', 'VGS_DRV'),
       `R_SNUB v_rect snub_mid ${rSnubStr}`,
       `C_SNUB snub_mid 0 ${cSnubStr}`,
       `L_OUT v_rect v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
@@ -249,26 +304,21 @@ export function generateDcDcSpiceNetlist(
             `L_SEC1_2 sec_p2 sec_ct2 ${Lsec_uH.toFixed(3)}u`,
             `L_SEC2_2 sec_ct2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
             `K_TX2 L_PRI_2 L_SEC1_2 L_SEC2_2 0.9995`,
-            `XD_SR1_2 0 sec_p2 ${secModel.subcktName}`,
-            `XD_SR2_2 0 sec_n2 ${secModel.subcktName}`,
+            ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
             `L_OUT_2 sec_ct2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
           ]
         : state.txType === 'current-doubler'
         ? [
             `L_SEC1_2 sec_p2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
             `K_TX2 L_PRI_2 L_SEC1_2 0.9995`,
-            `XD_SR1_2 0 sec_p2 ${secModel.subcktName}`,
-            `XD_SR2_2 0 sec_n2 ${secModel.subcktName}`,
+            ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
             `L_OUT1_2 sec_p2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
             `L_OUT2_2 sec_n2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
           ]
         : [
             `L_SEC1_2 sec_p2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
             `K_TX2 L_PRI_2 L_SEC1_2 0.9995`,
-            `XD_SR1_2 sec_p2 v_rect2 ${secModel.subcktName}`,
-            `XD_SR2_2 0 sec_p2 ${secModel.subcktName}`,
-            `XD_SR3_2 sec_n2 v_rect2 ${secModel.subcktName}`,
-            `XD_SR4_2 0 sec_n2 ${secModel.subcktName}`,
+            ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
             `L_OUT_2 v_rect2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
           ])
     );
@@ -538,11 +588,7 @@ export function generateCombinedSystemSpiceNetlist(
   const isDualBoost = acdcState.topology === 'dual-boost-bridgeless';
 
   const priModel = generateManufacturerMosfetSubckt(dcdcRes.priDevice, dcdcState.nParallelPri);
-  const secModel = generateManufacturerRectifierSubckt(
-    dcdcRes.secDevice,
-    dcdcState.nParallelSec,
-    dcdcState.rectMode
-  );
+  const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(dcdcState, dcdcRes);
 
   const n = Math.max(0.2, dcdcRes.Np_actual / Math.max(1, dcdcRes.Ns_actual));
   const Lpri_uH = Math.max(50, dcdcState.Lm_uH);
@@ -694,8 +740,7 @@ export function generateCombinedSystemSpiceNetlist(
       `L_SEC1 sec_p sec_ct ${Lsec_uH.toFixed(3)}u`,
       `L_SEC2 sec_ct sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 L_SEC2 0.9995`,
-      `XD_SR1 0 sec_p ${secModel.subcktName}`,
-      `XD_SR2 0 sec_n ${secModel.subcktName}`,
+      ...buildDcDcSrSpiceLines(dcdcState.txType, secModel.subcktName, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
       `L_OUT sec_ct v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   } else if (dcdcState.txType === 'current-doubler') {
@@ -704,8 +749,7 @@ export function generateCombinedSystemSpiceNetlist(
       `R_ISNS isns_node sw_b ${rIsnsOhm}`,
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
-      `XD_SR1 0 sec_p ${secModel.subcktName}`,
-      `XD_SR2 0 sec_n ${secModel.subcktName}`,
+      ...buildDcDcSrSpiceLines(dcdcState.txType, secModel.subcktName, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
       `L_OUT1 sec_p v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
       `L_OUT2 sec_n v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
@@ -715,10 +759,7 @@ export function generateCombinedSystemSpiceNetlist(
       `R_ISNS isns_node sw_b ${rIsnsOhm}`,
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
-      `XD_SR1 sec_p v_rect_sec ${secModel.subcktName}`,
-      `XD_SR2 0 sec_p ${secModel.subcktName}`,
-      `XD_SR3 sec_n v_rect_sec ${secModel.subcktName}`,
-      `XD_SR4 0 sec_n ${secModel.subcktName}`,
+      ...buildDcDcSrSpiceLines(dcdcState.txType, secModel.subcktName, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
       `R_SNUB v_rect_sec snub_mid ${Math.max(2, dcdcRes.Rsnub_Ohm).toFixed(1)}`,
       `C_SNUB snub_mid 0 ${Math.max(220, Math.round(dcdcRes.Csnub_pF))}p`,
       `L_OUT v_rect_sec v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`

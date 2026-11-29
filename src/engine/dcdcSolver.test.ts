@@ -1263,15 +1263,26 @@ test('Manufacturer SPICE .SUBCKT library covers all 22 catalog devices and binds
   const sic800 = generatePfcBoostDiodeSubckt(800);
   assert.equal(sic800.mpn, 'C4D20120D');
 
-  // Verify LTspice .asc embeds Prefix X + exact manufacturer .SUBCKT for DC-DC and AC-DC
+  // Verify LTspice .asc embeds Prefix X + exact manufacturer .SUBCKT for DC-DC (SR MOSFET + Diode) and AC-DC
   const dcState = DCDC_PRESETS[0].state;
   const dcRes = solveDcDcDesign(dcState);
   const dcPri = generateManufacturerMosfetSubckt(dcRes.priDevice, dcState.nParallelPri);
-  const dcSec = generateManufacturerRectifierSubckt(dcRes.secDevice, dcState.nParallelSec, dcState.rectMode);
+  const dcSecMos = generateManufacturerMosfetSubckt(dcRes.secDevice, dcState.nParallelSec);
   const dcAsc = generateDcDcLtspiceAsc(dcState, dcRes);
   assert.ok(dcAsc.includes('SYMATTR Prefix X'));
   assert.ok(dcAsc.includes(`.SUBCKT ${dcPri.subcktName} d g s`));
-  assert.ok(dcAsc.includes(`.SUBCKT ${dcSec.subcktName} a k`));
+  assert.ok(dcAsc.includes('Q_SR1') && dcAsc.includes(`.SUBCKT ${dcSecMos.subcktName} d g s`));
+  assert.ok(dcAsc.includes('B_GSR1') && dcAsc.includes('B_GSR4'));
+
+  const dcDiodeState: DcDcDesignState = {
+    ...dcState,
+    rectMode: 'schottky-diode',
+    secDeviceId: 'C4D20120D',
+  };
+  const dcDiodeRes = solveDcDcDesign(dcDiodeState);
+  const dcSecDio = generateManufacturerRectifierSubckt(dcDiodeRes.secDevice, dcDiodeState.nParallelSec, 'schottky-diode');
+  const dcDiodeAsc = generateDcDcLtspiceAsc(dcDiodeState, dcDiodeRes);
+  assert.ok(dcDiodeAsc.includes('D_SR1') && dcDiodeAsc.includes(`.SUBCKT ${dcSecDio.subcktName} a k`));
 
   const acState = ACDC_PRESETS[0].state;
   const acRes = solveAcDcDesign(acState);
@@ -1806,9 +1817,13 @@ test('QSPICE PSFB closes voltage regulation loop (V_REF=2.5V, B_COMP/C_COMP, B_G
   assert.ok(bundle.qschContent.includes('"snub_mid"»'));
   assert.ok(bundle.cirContent.includes('R_SNUB') && bundle.cirContent.includes('C_SNUB'));
 
-  // 3. Smooth 15mV self-driven SR threshold (no 120mV gate starvation)
-  assert.ok(bundle.libContent.includes('tanh((V(a)-V(k)-0.015)*180)'));
-  assert.ok(!bundle.libContent.includes('V(a)-V(k)-0.12'));
+  // 3. Synchronous Rectifier renders actual 3-terminal MOSFETs (Q_SR1..Q_SR4) + manufacturer MOSFET .SUBCKT + SR gate drive
+  const srMos = generateManufacturerMosfetSubckt(dcRes.secDevice, dcState.nParallelSec);
+  assert.ok(bundle.qschContent.includes('Q_SR1') && bundle.qschContent.includes('Q_SR4'));
+  assert.ok(!bundle.qschContent.includes('D_SR1'), 'Sync-FET mode must render SR MOSFETs, not diodes');
+  assert.ok(bundle.qschContent.includes('B_GSR1') && bundle.qschContent.includes('B_GSR4'));
+  assert.ok(bundle.libContent.includes(`.SUBCKT ${srMos.subcktName} d g s`));
+  assert.ok(bundle.cirContent.includes(`XQ_SR1`) && bundle.cirContent.includes('B_GSR1'));
 
   // 4. Combined QSPICE preserves TSW_DC in B_G3/B_G4 and D_INIT .ic
   const acState = ACDC_PRESETS[0].state;
@@ -1966,6 +1981,69 @@ test('QSPICE & SPICE .cir faithfully represent every topology, clamp, gate-drive
   assert.deepEqual(findQspiceUnnamedWireNets(comb2PhSep.qschContent), []);
   assert.ok(comb2PhSep.qschContent.includes('B_PG_OK'));
   assert.ok(!comb2PhSep.qschContent.includes('B_VDC_FF'));
+});
+
+test('SR MOSFET rendering + gate drive across QSPICE/SPICE/LTspice/PLECS and lock-respecting rectMode auto-selection', () => {
+  // 1. Default lock for secDeviceId is false (unlocked) so switching rectMode auto-selects matching part
+  assert.equal(DCDC_DEFAULT_LOCKS.secDeviceId, false);
+
+  const diodeBase: DcDcDesignState = {
+    ...DCDC_PRESETS[2].state, // schottky-diode + C4D20120D
+  };
+  assert.equal(diodeBase.rectMode, 'schottky-diode');
+  assert.equal(diodeBase.secDeviceId, 'C4D20120D');
+
+  // Switch to sync-fet when secDeviceId is UNLOCKED -> must auto-switch to SR MOSFET
+  const toSrCandidate: DcDcDesignState = { ...diodeBase, rectMode: 'sync-fet' };
+  const unlockedOpt = optimizeDcDcUnlocked(diodeBase, toSrCandidate, 'rectMode', { ...DCDC_DEFAULT_LOCKS });
+  const pickedSr = SEMICONDUCTOR_DATABASE.find((d) => d.id === unlockedOpt.nextState.secDeviceId);
+  assert.ok(pickedSr && pickedSr.tech !== 'SiC Schottky', `Expected SR MOSFET when switching to sync-fet, got ${unlockedOpt.nextState.secDeviceId}`);
+
+  // Switch back to schottky-diode when secDeviceId is UNLOCKED -> must auto-switch to SiC Schottky diode
+  const toDiodeCandidate: DcDcDesignState = { ...unlockedOpt.nextState, rectMode: 'schottky-diode' };
+  const unlockedDiodeOpt = optimizeDcDcUnlocked(unlockedOpt.nextState, toDiodeCandidate, 'rectMode', { ...DCDC_DEFAULT_LOCKS });
+  const pickedDiode = SEMICONDUCTOR_DATABASE.find((d) => d.id === unlockedDiodeOpt.nextState.secDeviceId);
+  assert.ok(pickedDiode && pickedDiode.tech === 'SiC Schottky', `Expected SiC Schottky diode when switching to schottky-diode, got ${unlockedDiodeOpt.nextState.secDeviceId}`);
+
+  // Switch to sync-fet when secDeviceId IS LOCKED -> MUST NEVER modify secDeviceId (or any locked key)
+  const lockedLocks: Record<DcDcLockableKey, boolean> = {
+    ...DCDC_DEFAULT_LOCKS,
+    secDeviceId: true,
+    Lo_uH: true,
+    Co_uF: true,
+  };
+  const lockedOpt = optimizeDcDcUnlocked(diodeBase, toSrCandidate, 'rectMode', lockedLocks);
+  assert.equal(lockedOpt.nextState.secDeviceId, 'C4D20120D', 'Locked secDeviceId must never be modified');
+  assert.equal(lockedOpt.nextState.Lo_uH, diodeBase.Lo_uH, 'Locked Lo_uH must never be modified');
+  assert.equal(lockedOpt.nextState.Co_uF, diodeBase.Co_uF, 'Locked Co_uF must never be modified');
+
+  // 2. Verify SR MOSFETs + gate drive in QSPICE (_cblock & native), SPICE .cir, LTspice .asc, and PLECS across txTypes
+  for (const txType of ['full-bridge', 'center-tapped', 'current-doubler'] as const) {
+    const srState: DcDcDesignState = {
+      ...DCDC_PRESETS[0].state,
+      txType,
+      rectMode: 'sync-fet',
+      secDeviceId: 'IPP110N20N3',
+    };
+    const srRes = solveDcDcDesign(srState);
+    const qsp = generateDcDcQspiceBundle(srState, srRes);
+    const cir = generateDcDcSpiceNetlist(srState, srRes);
+    const asc = generateDcDcLtspiceAsc(srState, srRes);
+    const plecs = generateDcDcPlecsBundle(srState, srRes);
+
+    assert.deepEqual(findQspiceComponentOverlaps(qsp.qschContent), [], `QSPICE overlap for ${txType}`);
+    assert.deepEqual(findQspiceWirePinCollisions(qsp.qschContent), [], `QSPICE pin collision for ${txType}`);
+    assert.deepEqual(findQspiceUnnamedWireNets(qsp.qschContent), [], `QSPICE unnamed net for ${txType}`);
+    assert.ok(qsp.qschContent.includes('Q_SR1') && qsp.qschContent.includes('Q_SR2'));
+    assert.ok(qsp.qschContent.includes('B_GSR1') && qsp.qschContent.includes('B_GSR2'));
+    assert.ok(qsp.cblockQschContent.includes('Q_SR1') && qsp.cblockQschContent.includes('B_GSR1'));
+    assert.ok(!qsp.qschContent.includes('D_SR1'), `Expected no D_SR1 diode in sync-fet ${txType}`);
+    assert.ok(qsp.libContent.includes('.SUBCKT IPP110N20N3_X2 d g s'));
+    assert.ok(cir.includes('XQ_SR1') && cir.includes('B_GSR1') && cir.includes('IPP110N20N3_X2'));
+    assert.ok(asc.includes('Q_SR1') && asc.includes('B_GSR1') && asc.includes('IPP110N20N3_X2'));
+    assert.ok(plecs.plecsText.includes('Q_SR1') && plecs.plecsText.includes('SR_DRV'));
+    assert.deepEqual(findPlecsBlockOverlaps(plecs.plecsText, 55, 55), []);
+  }
 });
 
 

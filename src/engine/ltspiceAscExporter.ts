@@ -229,6 +229,22 @@ class AscSchematicBuilder {
   }
 }
 
+function resolveDcDcSecModel(state: DcDcDesignState, res: DcDcResults): {
+  model: ReturnType<typeof generateManufacturerMosfetSubckt>;
+  isMosfet: boolean;
+} {
+  if (state.rectMode === 'sync-fet' && res.secDevice.tech !== 'SiC Schottky') {
+    return {
+      model: generateManufacturerMosfetSubckt(res.secDevice, state.nParallelSec),
+      isMosfet: true,
+    };
+  }
+  return {
+    model: generateManufacturerRectifierSubckt(res.secDevice, state.nParallelSec, state.rectMode),
+    isMosfet: false,
+  };
+}
+
 /**
  * Generates a spacious, zero-overlap, 16px-grid-aligned LTspice .asc schematic
  * for the active Isolated DC-DC stage (PSFB / LLC-FB / LLC-HB).
@@ -252,11 +268,8 @@ export function generateDcDcLtspiceAsc(
   const phaseShift_ns = Math.round(deff * Thalf * 1e9);
 
   const priModel = generateManufacturerMosfetSubckt(res.priDevice, state.nParallelPri);
-  const secModel = generateManufacturerRectifierSubckt(
-    res.secDevice,
-    state.nParallelSec,
-    state.rectMode
-  );
+  const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(state, res);
+  const vgsDrv = Math.max(5, Math.min(20, state.Vgs_drive_V || 12));
 
   const n = Math.max(0.2, res.Np_actual / Math.max(1, res.Ns_actual));
   const Lpri_uH = Math.max(50, state.Lm_uH);
@@ -469,12 +482,23 @@ export function generateDcDcLtspiceAsc(
   if (state.txType === 'center-tapped') {
     asc.flag(1712, 240, 'sec_p');
     asc.flag(1712, 432, 'sec_n');
-    const d1 = asc.placeVerticalDiodeUp('schottky', 1808, 240, 'D_SR1', secModel.subcktName, true);
-    const d2 = asc.placeVerticalDiodeUp('schottky', 1808, 432, 'D_SR2', secModel.subcktName, true);
-    asc.wirePath([[1712, 240], d1.cathode]);
-    asc.wirePath([[1712, 432], d2.cathode]);
-    asc.wirePath([d1.anode, [1888, 304], [1888, Y_SEC_GND]]);
-    asc.wirePath([d2.anode, [1808, Y_SEC_GND], [1888, Y_SEC_GND]]);
+    if (useSrMosfet) {
+      const q1 = asc.placeMosfet(1808, 240, 'Q_SR1', secModel.subcktName, true);
+      const q2 = asc.placeMosfet(1808, 432, 'Q_SR2', secModel.subcktName, true);
+      asc.wirePath([[1712, 240], q1.drain]);
+      asc.wirePath([[1712, 432], q2.drain]);
+      asc.flag(q1.gate[0], q1.gate[1], 'gsr1');
+      asc.flag(q2.gate[0], q2.gate[1], 'gsr2');
+      asc.wirePath([q1.source, [1888, 336], [1888, Y_SEC_GND]]);
+      asc.wirePath([q2.source, [1808, Y_SEC_GND], [1888, Y_SEC_GND]]);
+    } else {
+      const d1 = asc.placeVerticalDiodeUp('schottky', 1808, 240, 'D_SR1', secModel.subcktName, true);
+      const d2 = asc.placeVerticalDiodeUp('schottky', 1808, 432, 'D_SR2', secModel.subcktName, true);
+      asc.wirePath([[1712, 240], d1.cathode]);
+      asc.wirePath([[1712, 432], d2.cathode]);
+      asc.wirePath([d1.anode, [1888, 304], [1888, Y_SEC_GND]]);
+      asc.wirePath([d2.anode, [1808, Y_SEC_GND], [1888, Y_SEC_GND]]);
+    }
     asc.gnd(1888, Y_SEC_GND);
 
     asc.flag(2016, Y_OUT_RAIL, 'sec_ct');
@@ -485,12 +509,23 @@ export function generateDcDcLtspiceAsc(
   } else if (state.txType === 'current-doubler') {
     asc.flag(1712, 240, 'sec_p');
     asc.flag(1712, 416, 'sec_n');
-    const d1 = asc.placeVerticalDiodeUp('schottky', 1824, 240, 'D_SR1', secModel.subcktName, true);
-    const d2 = asc.placeVerticalDiodeUp('schottky', 1824, 416, 'D_SR2', secModel.subcktName, true);
-    asc.wirePath([[1712, 240], d1.cathode]);
-    asc.wirePath([[1712, 416], d2.cathode]);
-    asc.wirePath([d1.anode, [1904, 304], [1904, Y_SEC_GND]]);
-    asc.wirePath([d2.anode, [1824, Y_SEC_GND], [1904, Y_SEC_GND]]);
+    if (useSrMosfet) {
+      const q1 = asc.placeMosfet(1824, 240, 'Q_SR1', secModel.subcktName, true);
+      const q2 = asc.placeMosfet(1824, 416, 'Q_SR2', secModel.subcktName, true);
+      asc.wirePath([[1712, 240], q1.drain]);
+      asc.wirePath([[1712, 416], q2.drain]);
+      asc.flag(q1.gate[0], q1.gate[1], 'gsr1');
+      asc.flag(q2.gate[0], q2.gate[1], 'gsr2');
+      asc.wirePath([q1.source, [1904, 336], [1904, Y_SEC_GND]]);
+      asc.wirePath([q2.source, [1824, Y_SEC_GND], [1904, Y_SEC_GND]]);
+    } else {
+      const d1 = asc.placeVerticalDiodeUp('schottky', 1824, 240, 'D_SR1', secModel.subcktName, true);
+      const d2 = asc.placeVerticalDiodeUp('schottky', 1824, 416, 'D_SR2', secModel.subcktName, true);
+      asc.wirePath([[1712, 240], d1.cathode]);
+      asc.wirePath([[1712, 416], d2.cathode]);
+      asc.wirePath([d1.anode, [1904, 304], [1904, Y_SEC_GND]]);
+      asc.wirePath([d2.anode, [1824, Y_SEC_GND], [1904, Y_SEC_GND]]);
+    }
     asc.gnd(1904, Y_SEC_GND);
 
     const lo1 = asc.placeHorizontalInd(2048, 240, 'L_OUT1', `${state.Lo_uH.toFixed(2)}u`, 'Rser=1.5m');
@@ -504,24 +539,49 @@ export function generateDcDcLtspiceAsc(
     // Full-bridge rectifier: legs separated by 224px horizontally, 160px vertically
     const X_REC_1 = 1792;
     const X_REC_2 = 2016;
-    const d1 = asc.placeVerticalDiodeUp('schottky', X_REC_1, 240, 'D_SR1', secModel.subcktName, true);
-    const d2 = asc.placeVerticalDiodeUp('schottky', X_REC_1, 448, 'D_SR2', secModel.subcktName, true);
-    const d3 = asc.placeVerticalDiodeUp('schottky', X_REC_2, 240, 'D_SR3', secModel.subcktName, true);
-    const d4 = asc.placeVerticalDiodeUp('schottky', X_REC_2, 448, 'D_SR4', secModel.subcktName, true);
+    if (useSrMosfet) {
+      const q1 = asc.placeMosfet(X_REC_1, 224, 'Q_SR1', secModel.subcktName, true);
+      const q2 = asc.placeMosfet(X_REC_1, 416, 'Q_SR2', secModel.subcktName, true);
+      const q3 = asc.placeMosfet(X_REC_2, 224, 'Q_SR3', secModel.subcktName, true);
+      const q4 = asc.placeMosfet(X_REC_2, 416, 'Q_SR4', secModel.subcktName, true);
 
-    asc.wirePath([d1.cathode, d3.cathode, [2112, Y_OUT_RAIL]]);
-    asc.wirePath([d1.anode, [X_REC_1, 368]]);
-    asc.wirePath([[X_REC_1, 368], d2.cathode]);
-    asc.flag(1712, 368, 'sec_p');
-    asc.wirePath([[1712, 368], [X_REC_1, 368]]);
+      asc.wirePath([q1.drain, [X_REC_1, Y_OUT_RAIL], [X_REC_2, Y_OUT_RAIL], q3.drain]);
+      asc.wirePath([[X_REC_2, Y_OUT_RAIL], [2112, Y_OUT_RAIL]]);
+      asc.wirePath([q1.source, [X_REC_1, 368], q2.drain]);
+      asc.flag(1712, 368, 'sec_p');
+      asc.wirePath([[1712, 368], [X_REC_1, 368]]);
 
-    asc.wirePath([d3.anode, [X_REC_2, 384]]);
-    asc.wirePath([[X_REC_2, 384], d4.cathode]);
-    asc.flag(1936, 384, 'sec_n');
-    asc.wirePath([[1936, 384], [X_REC_2, 384]]);
+      asc.wirePath([q3.source, [X_REC_2, 384], q4.drain]);
+      asc.flag(1936, 384, 'sec_n');
+      asc.wirePath([[1936, 384], [X_REC_2, 384]]);
 
-    asc.wirePath([d2.anode, [X_REC_1, Y_SEC_GND], [1904, Y_SEC_GND]]);
-    asc.wirePath([[1904, Y_SEC_GND], [X_REC_2, Y_SEC_GND], d4.anode]);
+      asc.flag(q1.gate[0], q1.gate[1], 'gsr1');
+      asc.flag(q2.gate[0], q2.gate[1], 'gsr2');
+      asc.flag(q3.gate[0], q3.gate[1], 'gsr3');
+      asc.flag(q4.gate[0], q4.gate[1], 'gsr4');
+
+      asc.wirePath([q2.source, [X_REC_1, Y_SEC_GND], [1904, Y_SEC_GND]]);
+      asc.wirePath([[1904, Y_SEC_GND], [X_REC_2, Y_SEC_GND], q4.source]);
+    } else {
+      const d1 = asc.placeVerticalDiodeUp('schottky', X_REC_1, 240, 'D_SR1', secModel.subcktName, true);
+      const d2 = asc.placeVerticalDiodeUp('schottky', X_REC_1, 448, 'D_SR2', secModel.subcktName, true);
+      const d3 = asc.placeVerticalDiodeUp('schottky', X_REC_2, 240, 'D_SR3', secModel.subcktName, true);
+      const d4 = asc.placeVerticalDiodeUp('schottky', X_REC_2, 448, 'D_SR4', secModel.subcktName, true);
+
+      asc.wirePath([d1.cathode, d3.cathode, [2112, Y_OUT_RAIL]]);
+      asc.wirePath([d1.anode, [X_REC_1, 368]]);
+      asc.wirePath([[X_REC_1, 368], d2.cathode]);
+      asc.flag(1712, 368, 'sec_p');
+      asc.wirePath([[1712, 368], [X_REC_1, 368]]);
+
+      asc.wirePath([d3.anode, [X_REC_2, 384]]);
+      asc.wirePath([[X_REC_2, 384], d4.cathode]);
+      asc.flag(1936, 384, 'sec_n');
+      asc.wirePath([[1936, 384], [X_REC_2, 384]]);
+
+      asc.wirePath([d2.anode, [X_REC_1, Y_SEC_GND], [1904, Y_SEC_GND]]);
+      asc.wirePath([[1904, Y_SEC_GND], [X_REC_2, Y_SEC_GND], d4.anode]);
+    }
     asc.gnd(1904, Y_SEC_GND);
 
     const lout = asc.placeHorizontalInd(2144, Y_OUT_RAIL, 'L_OUT', `${state.Lo_uH.toFixed(2)}u`, 'Rser=1.5m');
@@ -609,6 +669,82 @@ export function generateDcDcLtspiceAsc(
     asc.gnd(544, 1088);
   }
 
+  if (useSrMosfet) {
+    if (state.txType === 'center-tapped' || state.txType === 'current-doubler') {
+      const bgsr1 = asc.placeVerticalSource(
+        'bv',
+        720,
+        768,
+        'B_GSR1',
+        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_n)-V(sec_p)-0.8)))'
+      );
+      asc.flag(720, 752, 'gsr1');
+      asc.wirePath([[720, 752], bgsr1.pos]);
+      asc.wirePath([bgsr1.neg, [720, 864]]);
+      asc.gnd(720, 864);
+
+      const bgsr2 = asc.placeVerticalSource(
+        'bv',
+        720,
+        992,
+        'B_GSR2',
+        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_p)-V(sec_n)-0.8)))'
+      );
+      asc.flag(720, 976, 'gsr2');
+      asc.wirePath([[720, 976], bgsr2.pos]);
+      asc.wirePath([bgsr2.neg, [720, 1088]]);
+      asc.gnd(720, 1088);
+    } else {
+      const bgsr1 = asc.placeVerticalSource(
+        'bv',
+        720,
+        768,
+        'B_GSR1',
+        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_p)-V(sec_n)-0.8)))'
+      );
+      asc.flag(720, 752, 'gsr1');
+      asc.wirePath([[720, 752], bgsr1.pos]);
+      asc.wirePath([bgsr1.neg, [720, 864]]);
+      asc.flag(720, 864, 'sec_p');
+
+      const bgsr2 = asc.placeVerticalSource(
+        'bv',
+        720,
+        992,
+        'B_GSR2',
+        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_n)-V(sec_p)-0.8)))'
+      );
+      asc.flag(720, 976, 'gsr2');
+      asc.wirePath([[720, 976], bgsr2.pos]);
+      asc.wirePath([bgsr2.neg, [720, 1088]]);
+      asc.gnd(720, 1088);
+
+      const bgsr3 = asc.placeVerticalSource(
+        'bv',
+        864,
+        768,
+        'B_GSR3',
+        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_n)-V(sec_p)-0.8)))'
+      );
+      asc.flag(864, 752, 'gsr3');
+      asc.wirePath([[864, 752], bgsr3.pos]);
+      asc.wirePath([bgsr3.neg, [864, 864]]);
+      asc.flag(864, 864, 'sec_n');
+
+      const bgsr4 = asc.placeVerticalSource(
+        'bv',
+        864,
+        992,
+        'B_GSR4',
+        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_p)-V(sec_n)-0.8)))'
+      );
+      asc.flag(864, 976, 'gsr4');
+      asc.wirePath([[864, 976], bgsr4.pos]);
+      asc.wirePath([bgsr4.neg, [864, 1088]]);
+      asc.gnd(864, 1088);
+    }
+  }
+
   // --------------------------------------------------------------------------
   // ZONE 5B: COMPENSATOR & FEEDBACK SUBCIRCUIT (SPACIOUS GRID, ZERO CLASH)
   // --------------------------------------------------------------------------
@@ -691,7 +827,7 @@ export function generateDcDcLtspiceAsc(
   asc.directive(
     X_DIR,
     720,
-    `.param FSW=${fswHz} TSW={1/FSW} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V}`
+    `.param FSW=${fswHz} TSW={1/FSW} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} VGS_DRV=${vgsDrv}`
   );
   asc.directive(
     X_DIR,
@@ -1133,11 +1269,8 @@ export function generateCombinedSystemLtspiceAsc(
   const swModel = generateManufacturerMosfetSubckt(acdcRes.sw, 1);
   const boostDiode = generatePfcBoostDiodeSubckt(acdcState.Vdc_bus_V);
   const priModel = generateManufacturerMosfetSubckt(dcdcRes.priDevice, dcdcState.nParallelPri);
-  const secModel = generateManufacturerRectifierSubckt(
-    dcdcRes.secDevice,
-    dcdcState.nParallelSec,
-    dcdcState.rectMode
-  );
+  const { model: secModel } = resolveDcDcSecModel(dcdcState, dcdcRes);
+  const vgsDc = Math.max(5, Math.min(20, dcdcState.Vgs_drive_V || 12));
 
   const asc = new AscSchematicBuilder(2960, 3260);
   asc.comment(64, 32, `VoltCraft Power Electronics Studio -- COMBINED 2-STAGE (${acdcState.topology} -> ${dcdcState.topology.toUpperCase()})`);
@@ -1161,7 +1294,7 @@ export function generateCombinedSystemLtspiceAsc(
   asc.directive(
     80,
     Y_DIR + 40,
-    `.param FSW_DC=${fswDcHz} TSW_DC={1/FSW_DC} VOUT_REF=${dcdcState.Vout_V} TON=${tOnHalf_ns}n THALF=${half_ns}n TD_A=${tShiftA}n TD_B=${tShiftB}n`
+    `.param FSW_DC=${fswDcHz} TSW_DC={1/FSW_DC} VOUT_REF=${dcdcState.Vout_V} TON=${tOnHalf_ns}n THALF=${half_ns}n TD_A=${tShiftA}n TD_B=${tShiftB}n VGS_DRV=${vgsDc}`
   );
   asc.directive(
     80,
