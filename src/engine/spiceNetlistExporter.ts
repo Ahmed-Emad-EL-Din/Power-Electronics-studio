@@ -109,14 +109,15 @@ function buildDcDcSrSpiceLines(
   const sk2 = secModel.hasKelvinPin ? `sk_sr2${suffix}` : '0';
   const sk1Fb = secModel.hasKelvinPin ? `sk_sr1${suffix}` : secP;
   const sk3Fb = secModel.hasKelvinPin ? `sk_sr3${suffix}` : secN;
+  const srVgsExpr = secModel.subcktName.includes('IMZ') || secModel.subcktName.includes('IMB') || secModel.subcktName.includes('C3M') ? '15' : '10';
   if (txType === 'center-tapped' || txType === 'current-doubler') {
     return [
       formatMosfetInst(`XQ_SR1${suffix}`, secP, g1, '0', sk1, secModel),
       formatMosfetInst(`XQ_SR2${suffix}`, secN, g2, '0', sk2, secModel),
-      `B_GSR1${suffix} ${g1}_drv ${sk1} V={${vgsParam}*0.5*(1+tanh(18*(-V(${secP})-0.06)))}`,
-      `R_GSR1${suffix} ${g1}_drv ${g1} 10`,
-      `B_GSR2${suffix} ${g2}_drv ${sk2} V={${vgsParam}*0.5*(1+tanh(18*(-V(${secN})-0.06)))}`,
-      `R_GSR2${suffix} ${g2}_drv ${g2} 10`,
+      `B_GSR1${suffix} ${g1}_drv ${sk1} V={${srVgsExpr}*0.5*(1+tanh(25*(-V(${secP})-0.05)))}`,
+      `R_GSR1${suffix} ${g1}_drv ${g1} 4.7`,
+      `B_GSR2${suffix} ${g2}_drv ${sk2} V={${srVgsExpr}*0.5*(1+tanh(25*(-V(${secN})-0.05)))}`,
+      `R_GSR2${suffix} ${g2}_drv ${g2} 4.7`,
     ];
   }
   return [
@@ -124,14 +125,14 @@ function buildDcDcSrSpiceLines(
     formatMosfetInst(`XQ_SR2${suffix}`, secP, g2, '0', sk2, secModel),
     formatMosfetInst(`XQ_SR3${suffix}`, vRectNode, g3, secN, sk3Fb, secModel),
     formatMosfetInst(`XQ_SR4${suffix}`, secN, g4, '0', secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0', secModel),
-    `B_GSR1${suffix} ${g1}_drv ${sk1Fb} V={${vgsParam}*0.5*(1+tanh(18*(V(${secP})-V(${vRectNode})-0.06)))}`,
-    `R_GSR1${suffix} ${g1}_drv ${g1} 10`,
-    `B_GSR2${suffix} ${g2}_drv ${sk2} V={${vgsParam}*0.5*(1+tanh(18*(-V(${secP})-0.06)))}`,
-    `R_GSR2${suffix} ${g2}_drv ${g2} 10`,
-    `B_GSR3${suffix} ${g3}_drv ${sk3Fb} V={${vgsParam}*0.5*(1+tanh(18*(V(${secN})-V(${vRectNode})-0.06)))}`,
-    `R_GSR3${suffix} ${g3}_drv ${g3} 10`,
-    `B_GSR4${suffix} ${g4}_drv ${secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0'} V={${vgsParam}*0.5*(1+tanh(18*(-V(${secN})-0.06)))}`,
-    `R_GSR4${suffix} ${g4}_drv ${g4} 10`,
+    `B_GSR1${suffix} ${g1}_drv ${sk1Fb} V={${srVgsExpr}*0.5*(1+tanh(25*(V(${secP})-V(${vRectNode})-0.05)))}`,
+    `R_GSR1${suffix} ${g1}_drv ${g1} 4.7`,
+    `B_GSR2${suffix} ${g2}_drv ${sk2} V={${srVgsExpr}*0.5*(1+tanh(25*(-V(${secP})-0.05)))}`,
+    `R_GSR2${suffix} ${g2}_drv ${g2} 4.7`,
+    `B_GSR3${suffix} ${g3}_drv ${sk3Fb} V={${srVgsExpr}*0.5*(1+tanh(25*(V(${secN})-V(${vRectNode})-0.05)))}`,
+    `R_GSR3${suffix} ${g3}_drv ${g3} 4.7`,
+    `B_GSR4${suffix} ${g4}_drv ${secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0'} V={${srVgsExpr}*0.5*(1+tanh(25*(-V(${secN})-0.05)))}`,
+    `R_GSR4${suffix} ${g4}_drv ${g4} 4.7`,
   ];
 }
 

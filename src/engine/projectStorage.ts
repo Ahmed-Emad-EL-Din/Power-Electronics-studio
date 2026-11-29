@@ -1,11 +1,105 @@
 import {
   ACDC_PRESETS,
   AcDcDesignState,
+  CORE_DATABASE,
   DCDC_PRESETS,
   DcDcDesignState,
+  MATERIAL_DATABASE,
+  SEMICONDUCTOR_DATABASE,
 } from '../data/databases';
 import { PerCapConfig, PerInductorConfig } from './passiveDesignEngine';
 import { ProjectOutputMode, SystemLinkConfig } from './systemCascadeEngine';
+
+function finiteOr<T extends number>(val: unknown, fallback: T, min = -Infinity, max = Infinity): number {
+  return typeof val === 'number' && Number.isFinite(val) ? Math.min(max, Math.max(min, val)) : fallback;
+}
+
+export function normalizeImportedDcDcState(raw: Partial<DcDcDesignState>): DcDcDesignState {
+  const base = DCDC_PRESETS[0].state;
+  const merged: DcDcDesignState = {
+    ...base,
+    ...raw,
+  };
+
+  if (raw.cinBank && typeof raw.cinBank === 'object' && Array.isArray(raw.cinBank.branches) && raw.cinBank.branches.length > 0) {
+    merged.cinBank = raw.cinBank;
+  } else if (!raw.cinBank) {
+    delete merged.cinBank;
+  }
+
+  if (raw.coutBank && typeof raw.coutBank === 'object' && Array.isArray(raw.coutBank.branches) && raw.coutBank.branches.length > 0) {
+    merged.coutBank = raw.coutBank;
+  } else if (!raw.coutBank) {
+    delete merged.coutBank;
+  }
+
+  merged.Vin_min_V = finiteOr(raw.Vin_min_V, base.Vin_min_V, 20, 1500);
+  merged.Vin_nom_V = finiteOr(raw.Vin_nom_V, base.Vin_nom_V, merged.Vin_min_V, 1500);
+  merged.Vin_max_V = finiteOr(raw.Vin_max_V, base.Vin_max_V, merged.Vin_nom_V, 1500);
+  merged.Vout_V = finiteOr(raw.Vout_V, base.Vout_V, 3.3, 1200);
+  merged.Pout_W = finiteOr(raw.Pout_W, base.Pout_W, 50, 250000);
+  merged.fsw_kHz = finiteOr(raw.fsw_kHz, base.fsw_kHz, 10, 1500);
+  merged.deadTime_ns = finiteOr(raw.deadTime_ns, base.deadTime_ns, 20, 2000);
+  merged.Np_turns = Math.max(1, Math.round(finiteOr(raw.Np_turns, base.Np_turns, 1, 200)));
+  merged.Ns_turns = Math.max(1, Math.round(finiteOr(raw.Ns_turns, base.Ns_turns, 1, 200)));
+  merged.turnsRatio_n = finiteOr(
+    raw.turnsRatio_n,
+    merged.Np_turns / merged.Ns_turns,
+    0.1,
+    50
+  );
+  merged.Llk_uH = finiteOr(raw.Llk_uH, base.Llk_uH, 0.2, 1000);
+  merged.Lm_uH = finiteOr(raw.Lm_uH, base.Lm_uH, 5, 50000);
+  merged.Lo_uH = finiteOr(raw.Lo_uH, base.Lo_uH, 0.5, 5000);
+  merged.Co_uF = finiteOr(raw.Co_uF, base.Co_uF, 1, 100000);
+
+  if (raw.clampVariant === 'sec-rcd-clamp' && raw.secRcdClampEnabled === undefined) {
+    merged.secRcdClampEnabled = true;
+  }
+
+  if (!CORE_DATABASE.some((c) => c.id === merged.coreId)) merged.coreId = base.coreId;
+  if (!MATERIAL_DATABASE.some((m) => m.id === merged.materialId)) merged.materialId = base.materialId;
+
+  const priValid = SEMICONDUCTOR_DATABASE.find((d) => d.id === merged.priDeviceId);
+  if (!priValid) merged.priDeviceId = base.priDeviceId;
+
+  const secValid = SEMICONDUCTOR_DATABASE.find((d) => d.id === merged.secDeviceId);
+  if (!secValid) {
+    merged.secDeviceId =
+      merged.rectMode === 'schottky-diode' ? 'C4D20120D' : base.secDeviceId;
+  } else if (merged.rectMode === 'sync-fet' && secValid.tech === 'SiC Schottky') {
+    merged.secDeviceId = base.secDeviceId;
+  } else if (merged.rectMode === 'schottky-diode' && secValid.tech !== 'SiC Schottky') {
+    merged.secDeviceId = 'C4D20120D';
+  }
+
+  return merged;
+}
+
+export function normalizeImportedAcDcState(raw: Partial<AcDcDesignState>): AcDcDesignState {
+  const base = ACDC_PRESETS[0].state;
+  const merged: AcDcDesignState = {
+    ...base,
+    ...raw,
+  };
+  if (raw.cdcBank && typeof raw.cdcBank === 'object' && Array.isArray(raw.cdcBank.branches) && raw.cdcBank.branches.length > 0) {
+    merged.cdcBank = raw.cdcBank;
+  } else if (!raw.cdcBank) {
+    delete merged.cdcBank;
+  }
+  merged.Vac_rms_V = finiteOr(raw.Vac_rms_V, base.Vac_rms_V, 48, 690);
+  merged.Vac_min_V = finiteOr(raw.Vac_min_V, base.Vac_min_V, 40, merged.Vac_rms_V);
+  merged.Vac_max_V = finiteOr(raw.Vac_max_V, base.Vac_max_V, merged.Vac_rms_V, 800);
+  merged.Vdc_bus_V = finiteOr(raw.Vdc_bus_V, base.Vdc_bus_V, 100, 1500);
+  merged.Pout_W = finiteOr(raw.Pout_W, base.Pout_W, 50, 250000);
+  merged.fsw_kHz = finiteOr(raw.fsw_kHz, base.fsw_kHz, 10, 1500);
+  merged.Lpfc_uH = finiteOr(raw.Lpfc_uH, base.Lpfc_uH, 5, 5000);
+  merged.Cdc_uF = finiteOr(raw.Cdc_uF, base.Cdc_uF, 10, 100000);
+  if (!SEMICONDUCTOR_DATABASE.some((d) => d.id === merged.fastSwitchId)) {
+    merged.fastSwitchId = base.fastSwitchId;
+  }
+  return merged;
+}
 
 export interface PowerStudioProjectFile {
   schemaVersion: 2;
@@ -123,8 +217,8 @@ export function parseImportedProjectJson(
             ? { combinedSimTime_ms: Math.max(1, Number(linkRaw.combinedSimTime_ms.toFixed(1))) }
             : {}),
         },
-        dcdcState: { ...DCDC_PRESETS[0].state, ...dcdcRaw },
-        acdcState: { ...ACDC_PRESETS[0].state, ...acdcRaw },
+        dcdcState: normalizeImportedDcDcState(dcdcRaw),
+        acdcState: normalizeImportedAcDcState(acdcRaw),
         inductorConfigs:
           obj.inductorConfigs && typeof obj.inductorConfigs === 'object'
             ? (obj.inductorConfigs as Record<string, PerInductorConfig>)
@@ -145,7 +239,7 @@ export function parseImportedProjectJson(
       importKind: 'DC-DC Design Export (v1)',
       project: buildProjectFile(dcdcRaw.presetName || 'Imported DC-DC Design', {
         ...fallback,
-        dcdcState: { ...DCDC_PRESETS[0].state, ...dcdcRaw },
+        dcdcState: normalizeImportedDcDcState(dcdcRaw),
       }),
     };
   }
@@ -157,7 +251,7 @@ export function parseImportedProjectJson(
       importKind: 'AC-DC PFC Design Export (v1)',
       project: buildProjectFile(acdcRaw.presetName || 'Imported AC-DC Design', {
         ...fallback,
-        acdcState: { ...ACDC_PRESETS[0].state, ...acdcRaw },
+        acdcState: normalizeImportedAcDcState(acdcRaw),
       }),
     };
   }
@@ -169,7 +263,7 @@ export function parseImportedProjectJson(
       importKind: 'Raw DC-DC State JSON',
       project: buildProjectFile('Imported DC-DC State', {
         ...fallback,
-        dcdcState: { ...DCDC_PRESETS[0].state, ...(obj as Partial<DcDcDesignState>) },
+        dcdcState: normalizeImportedDcDcState(obj as Partial<DcDcDesignState>),
       }),
     };
   }
@@ -180,7 +274,7 @@ export function parseImportedProjectJson(
       importKind: 'Raw AC-DC State JSON',
       project: buildProjectFile('Imported AC-DC State', {
         ...fallback,
-        acdcState: { ...ACDC_PRESETS[0].state, ...(obj as Partial<AcDcDesignState>) },
+        acdcState: normalizeImportedAcDcState(obj as Partial<AcDcDesignState>),
       }),
     };
   }
