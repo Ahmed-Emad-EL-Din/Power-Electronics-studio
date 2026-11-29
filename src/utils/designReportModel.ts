@@ -880,8 +880,14 @@ export function buildDesignReportModel(params: {
             detail: `Handles ${dcdcRes.Vsec_unclamped_pk_V.toFixed(1)} V peak ringing (${maxVdsSecUtil_pct.toFixed(0)}% of ${dcdcRes.secDevice.Vds_max_V}V rating) while ${dcdcState.nParallelSec}× paralleling quarters total R_ds(on) loss to ${dcdcRes.Pcond_sec_W.toFixed(1)} W.`,
           },
           {
-            label: `RC Clamp / Snubber (${dcdcRes.Cclamp_nF.toFixed(0)} nF, ${dcdcRes.Rsnub_Ohm.toFixed(1)} Ω / ${dcdcRes.Csnub_pF.toFixed(0)} pF)`,
-            detail: `Damps secondary leakage/C_oss resonance at f_ring = ${dcdcRes.f_ring_MHz.toFixed(1)} MHz (Z_0 = ${dcdcRes.Z0_ring_Ohm.toFixed(1)} Ω) for ${dcdcRes.Psnub_W.toFixed(1)} W snubber dissipation.`,
+            label:
+              dcdcState.clampVariant === 'sec-rcd-clamp'
+                ? `Secondary Coil RCD Clamp (${dcdcRes.Rrcd_Ohm} Ω || ${dcdcRes.Crcd_nF} nF)`
+                : `RC Clamp / Snubber (${dcdcRes.Cclamp_nF.toFixed(0)} nF, ${dcdcRes.Rsnub_Ohm.toFixed(1)} Ω / ${dcdcRes.Csnub_pF.toFixed(0)} pF)`,
+            detail:
+              dcdcState.clampVariant === 'sec-rcd-clamp'
+                ? `Clamps secondary winding overshoot to ${dcdcRes.Vsec_overshoot_V.toFixed(1)} V via STPSC10H065DY + ${dcdcRes.Rrcd_Ohm} Ω / ${dcdcRes.Crcd_nF} nF RCD network (${dcdcRes.Psnub_W.toFixed(1)} W loss).`
+                : `Damps secondary leakage/C_oss resonance at f_ring = ${dcdcRes.f_ring_MHz.toFixed(1)} MHz (Z_0 = ${dcdcRes.Z0_ring_Ohm.toFixed(1)} Ω) for ${dcdcRes.Psnub_W.toFixed(1)} W snubber dissipation.`,
           },
         ],
       },

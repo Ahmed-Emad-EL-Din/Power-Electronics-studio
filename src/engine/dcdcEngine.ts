@@ -232,6 +232,8 @@ export interface DcDcResults {
   Isec_rms_per_dev_A: number;
   Vf_rect_drop_V: number;
   Cclamp_nF: number;
+  Rrcd_Ohm: number;
+  Crcd_nF: number;
   Rsnub_Ohm: number;
   Csnub_pF: number;
   Psnub_W: number;
@@ -904,7 +906,13 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
     : Vsec_ideal_max_V * (1 + os_unclamped) + v_qrr_kick_V;
   const Vsec_ringing_delta_V = Vsec_unclamped_pk_V - Vsec_ideal_max_V;
   const clampFactor =
-    state.clampVariant === 'active-clamp' ? 1.14 : state.clampVariant === 'pri-diode-clamp' ? 1.24 : 1.44;
+    state.clampVariant === 'active-clamp'
+      ? 1.14
+      : state.clampVariant === 'sec-rcd-clamp'
+      ? 1.18
+      : state.clampVariant === 'pri-diode-clamp'
+      ? 1.24
+      : 1.44;
   const Vsec_overshoot_V = isLLC ? Vsec_ideal_max_V * 1.08 : Vsec_ideal_max_V * clampFactor;
 
   const nSecDevices = state.txType === 'full-bridge' ? 4 : 2;
@@ -925,12 +933,23 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
     ? 0.25 * fsw * (Csnub_pF * 1e-12) * Vsec_overshoot_V * Vsec_overshoot_V * nPhases
     : state.clampVariant === 'pri-diode-clamp'
     ? 0.45 * fsw * (Csnub_pF * 1e-12) * Vsec_overshoot_V * Vsec_overshoot_V * nPhases
+    : state.clampVariant === 'sec-rcd-clamp'
+    ? 0.55 * fsw * (Csnub_pF * 1e-12) * Vsec_overshoot_V * Vsec_overshoot_V * nPhases
     : 1.15 * fsw * (Csnub_pF * 1e-12) * Vsec_overshoot_V * Vsec_overshoot_V * nPhases;
+  const Vrcd_clamp_V = Math.max(Vout * 1.35, Vsec_overshoot_V);
+  const Crcd_nF = Math.min(1000, Math.max(100, Math.round(Math.max(100, Cclamp_nF * 2) / 10) * 10));
+  const Rrcd_Ohm = Math.min(1500, Math.max(47, Math.round((Vrcd_clamp_V * Vrcd_clamp_V) / Math.max(1.5, Psnub_W))));
 
   const w_ring = 2 * Math.PI * f_ring_Hz;
   const unclampedRingEnvAmp = Math.max(0.1, (Vsec_unclamped_pk_V - Vsec_ideal_max_V) / Math.max(1, Vsec_ideal_max_V));
   const zeta_snubbed =
-    state.clampVariant === 'active-clamp' ? 0.68 : state.clampVariant === 'pri-diode-clamp' ? 0.52 : 0.34;
+    state.clampVariant === 'active-clamp'
+      ? 0.68
+      : state.clampVariant === 'sec-rcd-clamp'
+      ? 0.62
+      : state.clampVariant === 'pri-diode-clamp'
+      ? 0.52
+      : 0.34;
   const evalRinging = (t_ns: number) => {
     const t_s = Math.max(0, t_ns) * 1e-9;
     const env_unclamped = unclampedRingEnvAmp * Math.exp(-zeta_unclamped * w_ring * t_s) * Math.cos(w_ring * t_s);
@@ -2770,6 +2789,8 @@ inline void DcDc_Control_ISR(float v_out_adc, float i_pri_adc) {
     Isec_rms_per_dev_A,
     Vf_rect_drop_V,
     Cclamp_nF,
+    Rrcd_Ohm,
+    Crcd_nF,
     Rsnub_Ohm,
     Csnub_pF,
     Psnub_W,

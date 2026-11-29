@@ -866,7 +866,77 @@ function appendDcDcStageBlocks(params: {
     );
   }
 
-  const xOutCaps = useSrMosfet ? xSec + 630 : xSec + 525;
+  const emitSecSnubber = state.clampVariant === 'rc-snubber' || state.secSnubberEnabled !== false;
+  const emitSecRcd = state.clampVariant === 'sec-rcd-clamp';
+  const xSnub = useSrMosfet ? xSec + 365 : xSec + 265;
+  const xRcd = xSnub + 95;
+
+  if (emitSecSnubber) {
+    blocks.push(
+      {
+        blockType: 'Resistor',
+        name: 'R_SNUB',
+        x: xSnub,
+        y: topY + 115,
+        direction: 'down',
+        params: [{ variable: 'R', value: 'Rsnub' }],
+      },
+      {
+        blockType: 'Capacitor',
+        name: 'C_SNUB',
+        x: xSnub,
+        y: topY + 245,
+        direction: 'down',
+        params: [{ variable: 'C', value: 'Csnub' }],
+      }
+    );
+    conns.push(
+      { srcBlock: 'L_OUT', srcTerminal: 1, dstBlock: 'R_SNUB', dstTerminal: 1 },
+      { srcBlock: 'R_SNUB', srcTerminal: 2, dstBlock: 'C_SNUB', dstTerminal: 1 },
+      { srcBlock: 'C_SNUB', srcTerminal: 2, dstBlock: 'GND_SEC', dstTerminal: 1 }
+    );
+  }
+
+  if (emitSecRcd) {
+    blocks.push(
+      {
+        blockType: 'Diode',
+        name: 'D_RCD',
+        x: xRcd,
+        y: topY + 115,
+        direction: 'down',
+        params: [
+          { variable: 'Vf', value: '1.1', show: 'off' },
+          { variable: 'Ron', value: '0.05', show: 'off' },
+        ],
+      },
+      {
+        blockType: 'Capacitor',
+        name: 'C_RCD',
+        x: xRcd,
+        y: topY + 245,
+        direction: 'down',
+        params: [{ variable: 'C', value: 'Crcd' }],
+      },
+      {
+        blockType: 'Resistor',
+        name: 'R_RCD',
+        x: xRcd + 85,
+        y: topY + 245,
+        direction: 'down',
+        params: [{ variable: 'R', value: 'Rrcd' }],
+      }
+    );
+    conns.push(
+      { srcBlock: 'L_OUT', srcTerminal: 1, dstBlock: 'D_RCD', dstTerminal: 1 },
+      { srcBlock: 'D_RCD', srcTerminal: 2, dstBlock: 'C_RCD', dstTerminal: 1 },
+      { srcBlock: 'D_RCD', srcTerminal: 2, dstBlock: 'R_RCD', dstTerminal: 1 },
+      { srcBlock: 'C_RCD', srcTerminal: 2, dstBlock: 'GND_SEC', dstTerminal: 1 },
+      { srcBlock: 'R_RCD', srcTerminal: 2, dstBlock: 'GND_SEC', dstTerminal: 1 }
+    );
+  }
+
+  const xOutCaps = useSrMosfet ? xSec + 680 : xSec + 580;
   const coutChain = appendHybridCapBranchBlocks({
     blocks,
     conns,
@@ -1078,6 +1148,10 @@ export function generateDcDcPlecsModel(
     `Rload = ${Rload.toFixed(4)};`,
     `Rpri_on = ${rPriOn.toFixed(5)};`,
     `Rsec_on = ${rSecOn.toFixed(5)};`,
+    `Rsnub = ${Math.max(2, res.Rsnub_Ohm).toFixed(2)};`,
+    `Csnub = ${(Math.max(220, res.Csnub_pF) * 1e-12).toExponential(4)};`,
+    `Rrcd = ${Math.max(10, Math.round(res.Rrcd_Ohm))};`,
+    `Crcd = ${(Math.max(10, res.Crcd_nF) * 1e-9).toExponential(4)};`,
     `% Reference: ${Lsec_H.toExponential(3)} H sec`,
   ].join(' ');
 
@@ -1771,6 +1845,10 @@ export function generateCombinedSystemPlecsModel(
     `Rload = ${Rload.toFixed(4)};`,
     `Rpri_on = ${rPriOn.toFixed(5)};`,
     `Rsec_on = ${rSecOn.toFixed(5)};`,
+    `Rsnub = ${Math.max(2, dcdcRes.Rsnub_Ohm).toFixed(2)};`,
+    `Csnub = ${(Math.max(220, dcdcRes.Csnub_pF) * 1e-12).toExponential(4)};`,
+    `Rrcd = ${Math.max(10, Math.round(dcdcRes.Rrcd_Ohm))};`,
+    `Crcd = ${(Math.max(10, dcdcRes.Crcd_nF) * 1e-9).toExponential(4)};`,
     `SYSTEM_SHARED_MCU = ${sharedMcu ? 1 : 0};`,
   ].join(' ');
 

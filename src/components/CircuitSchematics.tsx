@@ -16,6 +16,7 @@ import {
 import {
   expandHybridCapBankForSpice,
   getDefaultHybridCapBank,
+  resolveEffectiveDcDcPassives,
   solveHybridCapBank,
 } from '../engine/passiveDesignEngine';
 import { useDesignSolver } from './DesignSolverContext';
@@ -556,20 +557,22 @@ const DcDcSchematicSvgContent: React.FC<{
   sharedMcu?: boolean;
 }> = ({ res, isCombinedChild = false, sharedMcu = true }) => {
   const { state } = res;
+  const { inductorConfigs, capacitorConfigs } = useDesignSolver();
+  const effectivePassives = resolveEffectiveDcDcPassives(state, res, inductorConfigs, capacitorConfigs);
   const isLLC = res.isLLC;
   const isHB = state.topology === 'llc-hb';
   const is2Ph = state.topology === 'psfb-2ph';
   const isCT = state.txType === 'center-tapped';
   const isCDR = state.txType === 'current-doubler';
   const isSync = state.rectMode === 'sync-fet';
+  const showSecSnubber = state.clampVariant === 'rc-snubber' || Boolean(state.secSnubberEnabled);
+  const showSecRcdClamp = state.clampVariant === 'sec-rcd-clamp';
   const lagColor = res.zvsAchieved ? '#10b981' : '#f59e0b';
 
   const cinBank = getDefaultHybridCapBank('dcdc-cin', state);
   const coutBank = getDefaultHybridCapBank('dcdc-cout', state);
-  let cinUnits = expandHybridCapBankForSpice(cinBank, 'C_IN', state.Vin_max_V, 3);
-  if (cinUnits.length > 4) cinUnits = expandHybridCapBankForSpice(cinBank, 'C_IN', state.Vin_max_V, 1);
-  let coutUnits = expandHybridCapBankForSpice(coutBank, 'C_OUT', state.Vout_V * 1.05, 4);
-  if (coutUnits.length > 6) coutUnits = expandHybridCapBankForSpice(coutBank, 'C_OUT', state.Vout_V * 1.05, 1);
+  const cinUnits = effectivePassives.cinUnits.slice(0, 4);
+  const coutUnits = effectivePassives.coutUnits.slice(0, 6);
 
   const cinSol = solveHybridCapBank(cinBank, {
     fsw_kHz: state.fsw_kHz * 2,
@@ -667,7 +670,7 @@ const DcDcSchematicSvgContent: React.FC<{
               x={175}
               y={115}
               label="Q1"
-              sublabel={`${res.priDevice.Rds_on_25C_mOhm}mΩ`}
+              sublabel={`${state.nParallelPri > 1 ? `${state.nParallelPri}×` : ''}${res.priDevice.id}`}
               color="#06b6d4"
             />
             <line x1="175" y1="137" x2="175" y2="233" stroke="currentColor" strokeWidth="1.7" />
@@ -675,7 +678,11 @@ const DcDcSchematicSvgContent: React.FC<{
               x={175}
               y={255}
               label="Q2"
-              sublabel={isLLC ? `dt=${state.deadTime_ns}ns` : 'Lead Leg'}
+              sublabel={
+                isLLC
+                  ? `dt=${state.deadTime_ns}ns`
+                  : `${res.priDevice.Rds_on_25C_mOhm}mΩ · ${res.priDevice.Vds_max_V}V`
+              }
               color="#06b6d4"
             />
             <line x1="175" y1="277" x2="175" y2="310" stroke="currentColor" strokeWidth="1.7" />
@@ -762,7 +769,7 @@ const DcDcSchematicSvgContent: React.FC<{
                 <CapacitorH
                   x={375}
                   y={172}
-                  label={`Cr=${state.Cr_nF}nF`}
+                  label={`Cr=${effectivePassives.Cr_nF}nF`}
                   sublabel={`fr=${res.fr_kHz.toFixed(0)}kHz`}
                   color="#f59e0b"
                 />
@@ -770,7 +777,7 @@ const DcDcSchematicSvgContent: React.FC<{
                 <InductorH
                   x={445}
                   y={172}
-                  label={`Lr=${state.Llk_uH}µH`}
+                  label={`Lr=${effectivePassives.Llk_uH}µH`}
                   sublabel={`Q=${res.Q_factor.toFixed(2)}`}
                   color="#38bdf8"
                 />
@@ -778,12 +785,12 @@ const DcDcSchematicSvgContent: React.FC<{
               </>
             ) : (
               <>
-                {/* PSFB Series L_lk + Optional Primary Clamping Diodes Dc1 / Dc2 */}
+                {/* PSFB Series L_lk + Optional Primary Clamping Diodes Dc1 / Dc2 or Active Clamp */}
                 <line x1="175" y1="172" x2="386" y2="172" stroke="#38bdf8" strokeWidth="1.8" />
                 <InductorH
                   x={410}
                   y={172}
-                  label={`Llk=${state.Llk_uH}µH`}
+                  label={`Llk=${effectivePassives.Llk_uH}µH`}
                   sublabel={`ΔD=${(res.Dloss_nom * 100).toFixed(1)}%`}
                   color="#38bdf8"
                 />
@@ -795,11 +802,30 @@ const DcDcSchematicSvgContent: React.FC<{
                     <line x1="275" y1="60" x2="478" y2="60" stroke="currentColor" strokeWidth="1.5" />
                     <line x1="275" y1="310" x2="478" y2="310" stroke="currentColor" strokeWidth="1.5" />
                     <line x1="478" y1="60" x2="478" y2="96" stroke="currentColor" strokeWidth="1.5" />
-                    <DiodeSymbol x={478} y={114} dir="up" label="Dc1" sublabel="Clamp" color="#f59e0b" />
+                    <DiodeSymbol x={478} y={114} dir="up" label="Dc1" sublabel="STPSC10H" color="#f59e0b" />
                     <line x1="478" y1="132" x2="478" y2="232" stroke="currentColor" strokeWidth="1.5" />
                     <DiodeSymbol x={478} y={250} dir="up" label="Dc2" sublabel="Clamp" color="#f59e0b" />
                     <line x1="478" y1="268" x2="478" y2="310" stroke="currentColor" strokeWidth="1.5" />
                     <circle cx="478" cy="172" r="3.5" fill="#f59e0b" />
+                  </g>
+                )}
+
+                {state.clampVariant === 'active-clamp' && (
+                  <g>
+                    {/* Active Clamp Qcl + Ccl wired from pri_lk (478, 172) to +Vin rail (y=60) */}
+                    <line x1="275" y1="60" x2="478" y2="60" stroke="currentColor" strokeWidth="1.5" />
+                    <line x1="478" y1="60" x2="478" y2="76" stroke="currentColor" strokeWidth="1.5" />
+                    <MosfetSymbol x={478} y={96} label="Qcl" sublabel="Active" color="#38bdf8" scale={0.78} />
+                    <line x1="478" y1="114" x2="478" y2="124" stroke="currentColor" strokeWidth="1.5" />
+                    <CapacitorV
+                      x={478}
+                      y={146}
+                      label="Ccl"
+                      sublabel={`${res.Cclamp_nF.toFixed(0)}nF`}
+                      color="#38bdf8"
+                    />
+                    <line x1="478" y1="168" x2="478" y2="172" stroke="currentColor" strokeWidth="1.5" />
+                    <circle cx="478" cy="172" r="3.5" fill="#38bdf8" />
                   </g>
                 )}
               </>
@@ -899,10 +925,10 @@ const DcDcSchematicSvgContent: React.FC<{
                 <line x1="588" y1="136" x2="695" y2="136" stroke="#10b981" strokeWidth="1.8" />
                 <line x1="588" y1="244" x2="760" y2="244" stroke="#10b981" strokeWidth="1.8" />
 
-                {/* Center-Tap wire (y=190) goes straight to Output Inductor Lo at x=855, y=105 */}
+                {/* Center-Tap wire (y=190) goes straight to Output Inductor Lo at x=894, y=105 */}
                 <line x1="588" y1="190" x2="640" y2="190" stroke="#f59e0b" strokeWidth="2" />
                 <line x1="640" y1="190" x2="640" y2="105" stroke="#f59e0b" strokeWidth="2" />
-                <line x1="640" y1="105" x2="856" y2="105" stroke="#f59e0b" strokeWidth="2" />
+                <line x1="640" y1="105" x2="894" y2="105" stroke="#f59e0b" strokeWidth="2" />
 
                 {/* SR1 / D1 connected from top secondary wire (x=695, y=136) down to Ground Return (y=310) */}
                 <line x1="695" y1="136" x2="695" y2="238" stroke="currentColor" strokeWidth="1.7" />
@@ -911,7 +937,7 @@ const DcDcSchematicSvgContent: React.FC<{
                     x={695}
                     y={260}
                     label="SR1"
-                    sublabel={`${res.secDevice.Rds_on_25C_mOhm}mΩ`}
+                    sublabel={`${state.nParallelSec > 1 ? `${state.nParallelSec}×` : ''}${res.secDevice.id}`}
                     color="#10b981"
                   />
                 ) : (
@@ -921,7 +947,7 @@ const DcDcSchematicSvgContent: React.FC<{
                     dir="up"
                     isSchottky
                     label="D1"
-                    sublabel={`Vf=${res.Vf_rect_drop_V.toFixed(2)}V`}
+                    sublabel={`${state.nParallelSec > 1 ? `${state.nParallelSec}×` : ''}${res.secDevice.id}`}
                     color="#10b981"
                   />
                 )}
@@ -934,7 +960,7 @@ const DcDcSchematicSvgContent: React.FC<{
                     x={760}
                     y={265}
                     label="SR2"
-                    sublabel={`Vpk=${res.Vsec_overshoot_V.toFixed(0)}V`}
+                    sublabel={`${res.secDevice.Rds_on_25C_mOhm}mΩ · ${res.Vsec_overshoot_V.toFixed(0)}V`}
                     color="#10b981"
                   />
                 ) : (
@@ -944,7 +970,7 @@ const DcDcSchematicSvgContent: React.FC<{
                     dir="up"
                     isSchottky
                     label="D2"
-                    sublabel={`Vpk=${res.Vsec_overshoot_V.toFixed(0)}V`}
+                    sublabel={`Vf=${res.Vf_rect_drop_V.toFixed(2)}V · ${res.Vsec_overshoot_V.toFixed(0)}V`}
                     color="#10b981"
                   />
                 )}
@@ -964,33 +990,78 @@ const DcDcSchematicSvgContent: React.FC<{
                 <circle cx="685" cy="148" r="3" fill="#10b981" />
                 <circle cx="755" cy="212" r="3" fill="#10b981" />
 
-                {/* Top rectifier bus at y=85 -> feeds Lo at x=856 */}
-                <line x1="685" y1="85" x2="856" y2="85" stroke="#f59e0b" strokeWidth="2" />
-                <line x1="856" y1="85" x2="856" y2="105" stroke="#f59e0b" strokeWidth="2" />
+                {/* Top rectifier bus at y=85 -> feeds Lo at x=894 */}
+                <line x1="685" y1="85" x2="894" y2="85" stroke="#f59e0b" strokeWidth="2" />
+                <line x1="894" y1="85" x2="894" y2="105" stroke="#f59e0b" strokeWidth="2" />
                 {/* Bottom rectifier bus at y=310 */}
                 <line x1="685" y1="310" x2="1105" y2="310" stroke="currentColor" strokeWidth="1.8" />
 
                 {/* Leg 1: SR1/D1 (top) & SR2/D2 (bottom) at x=685 */}
                 <line x1="685" y1="85" x2="685" y2="100" stroke="currentColor" strokeWidth="1.6" />
                 {isSync ? (
-                  <MosfetSymbol x={685} y={118} label="SR1" color="#10b981" scale={0.85} />
+                  <MosfetSymbol
+                    x={685}
+                    y={118}
+                    label="SR1"
+                    sublabel={`${state.nParallelSec > 1 ? `${state.nParallelSec}×` : ''}${res.secDevice.Vds_max_V}V`}
+                    color="#10b981"
+                    scale={0.85}
+                  />
                 ) : (
-                  <DiodeSymbol x={685} y={118} dir="up" isSchottky label="D1" color="#10b981" />
+                  <DiodeSymbol
+                    x={685}
+                    y={118}
+                    dir="up"
+                    isSchottky
+                    label="D1"
+                    sublabel={`${state.nParallelSec > 1 ? `${state.nParallelSec}×` : ''}${res.secDevice.Vds_max_V}V`}
+                    color="#10b981"
+                  />
                 )}
                 <line x1="685" y1="136" x2="685" y2={isSync ? 242 : 238} stroke="currentColor" strokeWidth="1.6" />
                 {isSync ? (
-                  <MosfetSymbol x={685} y={260} label="SR2" color="#10b981" scale={0.85} />
+                  <MosfetSymbol
+                    x={685}
+                    y={260}
+                    label="SR2"
+                    sublabel={`${res.secDevice.Rds_on_25C_mOhm}mΩ`}
+                    color="#10b981"
+                    scale={0.85}
+                  />
                 ) : (
-                  <DiodeSymbol x={685} y={260} dir="up" isSchottky label="D2" color="#10b981" />
+                  <DiodeSymbol
+                    x={685}
+                    y={260}
+                    dir="up"
+                    isSchottky
+                    label="D2"
+                    sublabel={`Vf=${res.Vf_rect_drop_V.toFixed(2)}V`}
+                    color="#10b981"
+                  />
                 )}
                 <line x1="685" y1="278" x2="685" y2="310" stroke="currentColor" strokeWidth="1.6" />
 
                 {/* Leg 2: SR3/D3 (top) & SR4/D4 (bottom) at x=755 */}
                 <line x1="755" y1="85" x2="755" y2="100" stroke="currentColor" strokeWidth="1.6" />
                 {isSync ? (
-                  <MosfetSymbol x={755} y={118} label="SR3" color="#10b981" scale={0.85} />
+                  <MosfetSymbol
+                    x={755}
+                    y={118}
+                    label="SR3"
+                    sublabel={`${state.nParallelSec > 1 ? `${state.nParallelSec}×` : ''}${res.secDevice.id}`}
+                    color="#10b981"
+                    scale={0.85}
+                  />
                 ) : (
-                  <DiodeSymbol x={755} y={118} dir="up" isSchottky label="D3" color="#10b981" />
+                  <DiodeSymbol
+                    x={755}
+                    y={118}
+                    dir="up"
+                    isSchottky
+                    label="D3"
+                    sublabel={`${state.nParallelSec > 1 ? `${state.nParallelSec}×` : ''}${res.secDevice.id}`}
+                    color="#10b981"
+                  />
                 )}
                 <line x1="755" y1="136" x2="755" y2={isSync ? 242 : 238} stroke="currentColor" strokeWidth="1.6" />
                 {isSync ? (
@@ -998,7 +1069,7 @@ const DcDcSchematicSvgContent: React.FC<{
                     x={755}
                     y={260}
                     label="SR4"
-                    sublabel={`${res.Vsec_overshoot_V.toFixed(0)}V`}
+                    sublabel={`Vpk=${res.Vsec_overshoot_V.toFixed(0)}V`}
                     color="#10b981"
                     scale={0.85}
                   />
@@ -1009,7 +1080,7 @@ const DcDcSchematicSvgContent: React.FC<{
                     dir="up"
                     isSchottky
                     label="D4"
-                    sublabel={`${res.Vsec_overshoot_V.toFixed(0)}V`}
+                    sublabel={`Vpk=${res.Vsec_overshoot_V.toFixed(0)}V`}
                     color="#10b981"
                   />
                 )}
@@ -1028,76 +1099,160 @@ const DcDcSchematicSvgContent: React.FC<{
                 {/* Bottom Rectifiers SR1/D1 at x=685 and SR2/D2 at x=755 */}
                 <line x1="685" y1="148" x2="685" y2="238" stroke="currentColor" strokeWidth="1.6" />
                 {isSync ? (
-                  <MosfetSymbol x={685} y={260} label="SR1" sublabel="CDR1" color="#10b981" />
+                  <MosfetSymbol
+                    x={685}
+                    y={260}
+                    label="SR1"
+                    sublabel={`${state.nParallelSec > 1 ? `${state.nParallelSec}×` : ''}${res.secDevice.Vds_max_V}V`}
+                    color="#10b981"
+                  />
                 ) : (
-                  <DiodeSymbol x={685} y={260} dir="up" isSchottky label="D1" sublabel="CDR1" color="#10b981" />
+                  <DiodeSymbol
+                    x={685}
+                    y={260}
+                    dir="up"
+                    isSchottky
+                    label="D1"
+                    sublabel={`${state.nParallelSec > 1 ? `${state.nParallelSec}×` : ''}${res.secDevice.Vds_max_V}V`}
+                    color="#10b981"
+                  />
                 )}
                 <line x1="685" y1="282" x2="685" y2="310" stroke="currentColor" strokeWidth="1.6" />
 
                 <line x1="755" y1="212" x2="755" y2="238" stroke="currentColor" strokeWidth="1.6" />
                 {isSync ? (
-                  <MosfetSymbol x={755} y={260} label="SR2" sublabel="CDR2" color="#10b981" />
+                  <MosfetSymbol
+                    x={755}
+                    y={260}
+                    label="SR2"
+                    sublabel={`${state.nParallelSec > 1 ? `${state.nParallelSec}×` : ''}${res.secDevice.id}`}
+                    color="#10b981"
+                  />
                 ) : (
-                  <DiodeSymbol x={755} y={260} dir="up" isSchottky label="D2" sublabel="CDR2" color="#10b981" />
+                  <DiodeSymbol
+                    x={755}
+                    y={260}
+                    dir="up"
+                    isSchottky
+                    label="D2"
+                    sublabel={`${state.nParallelSec > 1 ? `${state.nParallelSec}×` : ''}${res.secDevice.id}`}
+                    color="#10b981"
+                  />
                 )}
                 <line x1="755" y1="282" x2="755" y2="310" stroke="currentColor" strokeWidth="1.6" />
 
                 {/* Dual Current-Doubler Inductors Lo1 & Lo2 feeding Output Bus */}
                 <line x1="685" y1="148" x2="685" y2="85" stroke="#38bdf8" strokeWidth="1.7" />
                 <line x1="685" y1="85" x2="786" y2="85" stroke="#38bdf8" strokeWidth="1.7" />
-                <InductorH x={810} y={85} label={`Lo1=${state.Lo_uH}µH`} color="#38bdf8" />
-                <line x1="834" y1="85" x2="905" y2="85" stroke="#f59e0b" strokeWidth="1.8" />
-                <line x1="905" y1="85" x2="905" y2="105" stroke="#f59e0b" strokeWidth="1.8" />
+                <InductorH x={810} y={85} label={`Lo1=${effectivePassives.Lo_uH}µH`} color="#38bdf8" />
+                <line x1="834" y1="85" x2="942" y2="85" stroke="#f59e0b" strokeWidth="1.8" />
+                <line x1="942" y1="85" x2="942" y2="105" stroke="#f59e0b" strokeWidth="1.8" />
 
                 <line x1="755" y1="212" x2="755" y2="135" stroke="#38bdf8" strokeWidth="1.7" />
                 <line x1="755" y1="135" x2="786" y2="135" stroke="#38bdf8" strokeWidth="1.7" />
-                <InductorH x={810} y={135} label={`Lo2=${state.Lo_uH}µH`} color="#38bdf8" />
-                <line x1="834" y1="135" x2="905" y2="135" stroke="#f59e0b" strokeWidth="1.8" />
-                <line x1="905" y1="135" x2="905" y2="105" stroke="#f59e0b" strokeWidth="1.8" />
+                <InductorH x={810} y={135} label={`Lo2=${effectivePassives.Lo_uH}µH`} color="#38bdf8" />
+                <line x1="834" y1="135" x2="942" y2="135" stroke="#f59e0b" strokeWidth="1.8" />
+                <line x1="942" y1="135" x2="942" y2="105" stroke="#f59e0b" strokeWidth="1.8" />
 
                 <line x1="670" y1="310" x2="1105" y2="310" stroke="currentColor" strokeWidth="1.8" />
               </g>
             )}
 
-            {/* Secondary Active Clamp or RC Snubber Symbol */}
-            {state.clampVariant === 'active-clamp' && !isLLC && (
+            {/* Secondary Coil RCD Clamp (Drcd + Rrcd || Crcd) when sec-rcd-clamp selected */}
+            {showSecRcdClamp && (
               <g>
-                <rect
-                  x="660"
-                  y="38"
-                  width="135"
-                  height="34"
-                  rx="4"
-                  fill="#14171f"
-                  stroke="#38bdf8"
-                  strokeWidth="1.3"
-                />
-                <text x="727" y="52" textAnchor="middle" fill="#38bdf8" fontSize="8.5" fontWeight="bold">
-                  ACTIVE CLAMP (Qcl + Ccl)
-                </text>
-                <text x="727" y="64" textAnchor="middle" fill="#e2e8f0" fontSize="8">
-                  Cclamp={res.Cclamp_nF.toFixed(0)}nF · Vpk={res.Vsec_overshoot_V.toFixed(0)}V
-                </text>
+                {isCT ? (
+                  <>
+                    <circle cx="695" cy="136" r="3" fill="#f59e0b" />
+                    <circle cx="760" cy="244" r="3" fill="#f59e0b" />
+                    <line x1="695" y1="136" x2="800" y2="136" stroke="#f59e0b" strokeWidth="1.4" />
+                    <line x1="760" y1="244" x2="800" y2="244" stroke="#f59e0b" strokeWidth="1.4" />
+                    <line x1="800" y1="244" x2="800" y2="180" stroke="#f59e0b" strokeWidth="1.4" />
+                    <DiodeSymbol x={818} y={136} dir="right" isSchottky label="Drcd1" color="#f59e0b" />
+                    <DiodeSymbol x={818} y={180} dir="right" isSchottky label="Drcd2" color="#f59e0b" />
+                    <line x1="836" y1="136" x2="836" y2="202" stroke="#f59e0b" strokeWidth="1.4" />
+                  </>
+                ) : isCDR ? (
+                  <>
+                    <circle cx="685" cy="172" r="3" fill="#f59e0b" />
+                    <circle cx="755" cy="212" r="3" fill="#f59e0b" />
+                    <line x1="685" y1="172" x2="800" y2="172" stroke="#f59e0b" strokeWidth="1.4" />
+                    <line x1="755" y1="212" x2="800" y2="212" stroke="#f59e0b" strokeWidth="1.4" />
+                    <DiodeSymbol x={818} y={172} dir="right" isSchottky label="Drcd1" color="#f59e0b" />
+                    <DiodeSymbol x={818} y={212} dir="right" isSchottky label="Drcd2" color="#f59e0b" />
+                    <line x1="836" y1="172" x2="836" y2="224" stroke="#f59e0b" strokeWidth="1.4" />
+                  </>
+                ) : (
+                  <>
+                    <circle cx="834" cy="85" r="3" fill="#f59e0b" />
+                    <line x1="834" y1="85" x2="834" y2="116" stroke="#f59e0b" strokeWidth="1.4" />
+                    <DiodeSymbol
+                      x={834}
+                      y={134}
+                      dir="down"
+                      isSchottky
+                      label="Drcd"
+                      sublabel="STPSC10H"
+                      color="#f59e0b"
+                    />
+                    <line x1="834" y1="152" x2="834" y2="202" stroke="#f59e0b" strokeWidth="1.4" />
+                  </>
+                )}
+                {(() => {
+                  const yBar = isCDR ? 224 : 202;
+                  const yComp = isCDR ? 267 : 256;
+                  return (
+                    <>
+                      <line x1="814" y1={yBar} x2="854" y2={yBar} stroke="#f59e0b" strokeWidth="1.5" />
+                      <line x1="814" y1={yBar} x2="814" y2={yComp - 24} stroke="currentColor" strokeWidth="1.4" />
+                      <ResistorV x={814} y={yComp} label={`Rrcd=${res.Rrcd_Ohm}Ω`} color="#f59e0b" />
+                      <line x1="814" y1={yComp + 24} x2="814" y2={310} stroke="currentColor" strokeWidth="1.4" />
+                      <line x1="854" y1={yBar} x2="854" y2={yComp - 22} stroke="currentColor" strokeWidth="1.4" />
+                      <CapacitorV x={854} y={yComp} label={`Crcd=${res.Crcd_nF}nF`} color="#38bdf8" />
+                      <line x1="854" y1={yComp + 22} x2="854" y2={310} stroke="currentColor" strokeWidth="1.4" />
+                      <circle cx="814" cy="310" r="2.5" fill="#f59e0b" />
+                      <circle cx="854" cy="310" r="2.5" fill="#38bdf8" />
+                    </>
+                  );
+                })()}
               </g>
             )}
-            {state.clampVariant === 'rc-snubber' && (
+
+            {/* Secondary RC Snubber (wired to secondary coil ONLY when snubber is used) */}
+            {showSecSnubber && (
               <g>
-                <rect
-                  x="660"
-                  y="38"
-                  width="135"
-                  height="34"
-                  rx="4"
-                  fill="#14171f"
-                  stroke="#f59e0b"
-                  strokeWidth="1.3"
-                />
-                <text x="727" y="52" textAnchor="middle" fill="#f59e0b" fontSize="8.5" fontWeight="bold">
-                  RC SNUBBER NETWORK
-                </text>
-                <text x="727" y="64" textAnchor="middle" fill="#e2e8f0" fontSize="8">
-                  R={res.Rsnub_Ohm.toFixed(1)}Ω + C={res.Csnub_pF.toFixed(0)}pF ({res.Psnub_W.toFixed(1)}W)
-                </text>
+                {(() => {
+                  const snubX = showSecRcdClamp ? 884 : 836;
+                  const tapY = isCT ? 105 : isCDR ? 160 : 85;
+                  return (
+                    <>
+                      {isCDR && (
+                        <>
+                          <circle cx="685" cy={tapY} r="2.8" fill="#f59e0b" />
+                          <line x1="685" y1={tapY} x2={snubX} y2={tapY} stroke="#f59e0b" strokeWidth="1.3" />
+                        </>
+                      )}
+                      {!isCDR && <circle cx={snubX} cy={tapY} r="3" fill="#f59e0b" />}
+                      <line x1={snubX} y1={tapY} x2={snubX} y2={166} stroke="#f59e0b" strokeWidth="1.4" />
+                      <ResistorV
+                        x={snubX}
+                        y={190}
+                        label={`Rs=${res.Rsnub_Ohm.toFixed(1)}Ω`}
+                        color="#f59e0b"
+                      />
+                      <line x1={snubX} y1={214} x2={snubX} y2={236} stroke="currentColor" strokeWidth="1.4" />
+                      <CapacitorV
+                        x={snubX}
+                        y={258}
+                        label={`Cs=${res.Csnub_pF.toFixed(0)}pF`}
+                        sublabel={`${res.Psnub_W.toFixed(1)}W`}
+                        color="#38bdf8"
+                      />
+                      <line x1={snubX} y1={280} x2={snubX} y2={310} stroke="currentColor" strokeWidth="1.4" />
+                      <circle cx={snubX} cy={310} r="2.5" fill="#38bdf8" />
+                    </>
+                  );
+                })()}
               </g>
             )}
 
@@ -1107,13 +1262,13 @@ const DcDcSchematicSvgContent: React.FC<{
             {!isCDR && (
               <>
                 {isLLC ? (
-                  <line x1="856" y1="105" x2="905" y2="105" stroke="#f59e0b" strokeWidth="2" />
+                  <line x1="894" y1="105" x2="942" y2="105" stroke="#f59e0b" strokeWidth="2" />
                 ) : (
                   <>
                     <InductorH
-                      x={880}
+                      x={918}
                       y={105}
-                      label={`Lo=${state.Lo_uH}µH`}
+                      label={`Lo=${effectivePassives.Lo_uH}µH`}
                       sublabel={`ΔIL=${res.deltaIout_net_A.toFixed(1)}A`}
                       color="#f59e0b"
                     />
@@ -1122,20 +1277,20 @@ const DcDcSchematicSvgContent: React.FC<{
               </>
             )}
 
-            <line x1="904" y1="105" x2="1105" y2="105" stroke="#f59e0b" strokeWidth="2" />
+            <line x1="942" y1="105" x2="1105" y2="105" stroke="#f59e0b" strokeWidth="2" />
 
             {/* Hybrid Parallel Output Capacitor Bank Cout (e.g. 3× Electrolytic + 2× MLCC) */}
             <HybridCapBankSvg
               units={coutUnits}
-              xStart={928}
-              xEnd={1064}
+              xStart={960}
+              xEnd={1074}
               yTop={105}
               yBot={310}
               summaryText={`Cout: ${coutSol.summaryLabel} (${coutSol.totalCapEff_uF.toFixed(0)}µF, ESR=${coutSol.esrEffAtFsw_mOhm.toFixed(1)}mΩ)`}
               summaryY={330}
               accentColor="#10b981"
             />
-            <GroundSymbol x={996} y={310} />
+            <GroundSymbol x={1017} y={310} />
 
             {/* Load Resistor R_load */}
             <line x1="1105" y1="105" x2="1105" y2="178" stroke="currentColor" strokeWidth="1.7" />
@@ -1166,8 +1321,8 @@ const DcDcSchematicSvgContent: React.FC<{
             </text>
 
             {/* Secondary Output Current Sense Shunt / Sensor */}
-            <circle cx="912" cy="105" r="5" fill="none" stroke="#f59e0b" strokeWidth="1.4" />
-            <text x="912" y="96" textAnchor="middle" fill="#fcd34d" fontSize="7.2" fontWeight="bold">
+            <circle cx="948" cy="105" r="5" fill="none" stroke="#f59e0b" strokeWidth="1.4" />
+            <text x="948" y="96" textAnchor="middle" fill="#fcd34d" fontSize="7.2" fontWeight="bold">
               Iout CT
             </text>
 
@@ -1768,7 +1923,7 @@ const AcDcSchematicSvgContent: React.FC<{
 
                 {/* Fast Leg 1 (Q1 High-Side @ y=95, Q2 Low-Side @ y=250) at x=515 */}
                 <line x1="515" y1="55" x2="515" y2="76" stroke="currentColor" strokeWidth="1.7" />
-                <MosfetSymbol x={515} y={95} label="Q1" sublabel={`${state.fsw_kHz}kHz`} color="#06b6d4" scale={0.85} />
+                <MosfetSymbol x={515} y={95} label="Q1" sublabel={`${res.sw.id}`} color="#06b6d4" scale={0.85} />
                 <line x1="515" y1="114" x2="515" y2="231" stroke="currentColor" strokeWidth="1.7" />
                 <MosfetSymbol x={515} y={250} label="Q2" sublabel="Ph1 (0°)" color="#06b6d4" scale={0.85} />
                 <line x1="515" y1="269" x2="515" y2="305" stroke="currentColor" strokeWidth="1.7" />
@@ -1850,7 +2005,7 @@ const AcDcSchematicSvgContent: React.FC<{
                   x={535}
                   y={95}
                   label="Q1 (Fast)"
-                  sublabel={`${state.fsw_kHz}kHz SiC/GaN`}
+                  sublabel={`${res.sw.id}`}
                   color="#06b6d4"
                   scale={0.85}
                 />
@@ -1978,7 +2133,7 @@ const AcDcSchematicSvgContent: React.FC<{
                   x={575}
                   y={245}
                   label="Q1"
-                  sublabel={`${state.fsw_kHz}kHz (0°)`}
+                  sublabel={`${res.sw.id}`}
                   color="#06b6d4"
                   scale={0.85}
                 />
@@ -2053,7 +2208,7 @@ const AcDcSchematicSvgContent: React.FC<{
                 <line x1="515" y1="55" x2="515" y2="82" stroke="currentColor" strokeWidth="1.7" />
                 <DiodeSymbol x={515} y={98} dir="up" isSchottky label="D1" sublabel="SiC" color="#f59e0b" />
                 <line x1="515" y1="114" x2="515" y2="226" stroke="currentColor" strokeWidth="1.7" />
-                <MosfetSymbol x={515} y={245} label="Q1" sublabel="Pos Boost" color="#06b6d4" scale={0.85} />
+                <MosfetSymbol x={515} y={245} label="Q1" sublabel={`${res.sw.id}`} color="#06b6d4" scale={0.85} />
                 <line x1="515" y1="264" x2="515" y2="305" stroke="currentColor" strokeWidth="1.7" />
 
                 {/* Cell 2 (x=620): High-Side SiC Diode D2 (y=98) & Low-Side Switch Q2 (y=250) */}

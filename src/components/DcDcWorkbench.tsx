@@ -316,19 +316,20 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
               <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200 mb-1.5">
                 Clamping / Snubber Network
               </label>
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
                     { id: 'pri-diode-clamp', label: 'Pri Dc1/Dc2' },
                     { id: 'active-clamp', label: 'Active Clamp' },
-                    { id: 'rc-snubber', label: 'RC Snubber' },
+                    { id: 'sec-rcd-clamp', label: 'Sec RCD Clamp' },
+                    { id: 'rc-snubber', label: 'Sec RC Snubber' },
                   ] as { id: ClampVariantType; label: string }[]
                 ).map((cl) => (
                   <button
                     key={cl.id}
                     type="button"
                     onClick={() => setField('clampVariant', cl.id)}
-                    className={`px-1.5 py-1.5 text-[11px] font-medium rounded-md border transition-colors cursor-pointer truncate ${
+                    className={`px-2 py-1.5 text-[11px] font-medium rounded-md border transition-colors cursor-pointer truncate ${
                       state.clampVariant === cl.id
                         ? 'bg-blue-600/10 border-blue-600/60 text-blue-700 dark:text-blue-300 font-semibold'
                         : 'bg-slate-50 dark:bg-[#090a0d] border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-700'
@@ -338,6 +339,17 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
                   </button>
                 ))}
               </div>
+              {state.clampVariant !== 'rc-snubber' && (
+                <label className="mt-1.5 flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(state.secSnubberEnabled)}
+                    onChange={(e) => setField('secSnubberEnabled', e.target.checked)}
+                    className="rounded border-slate-300 dark:border-slate-600 accent-blue-600"
+                  />
+                  <span>Add Secondary RC Snubber on Diagram &amp; Sim</span>
+                </label>
+              )}
             </div>
           </div>
 
@@ -3558,6 +3570,14 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
                       {res.Psnub_W.toFixed(1)} W)
                     </span>
                   </div>
+                  {state.clampVariant === 'sec-rcd-clamp' && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-400">Secondary Coil RCD Clamp (STPSC10H065DY):</span>
+                      <span className="text-emerald-400">
+                        R_rcd = {res.Rrcd_Ohm} Ω, C_rcd = {res.Crcd_nF} nF
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span className="text-slate-400">Active Clamp Capacitor C_clamp:</span>
                     <span>{res.Cclamp_nF.toFixed(0)} nF</span>

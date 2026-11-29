@@ -286,6 +286,8 @@ export function selectOptimalSecDeviceId(state: DcDcDesignState): {
   const clampMult =
     state.clampVariant === 'active-clamp'
       ? 1.14
+      : state.clampVariant === 'sec-rcd-clamp'
+      ? 1.18
       : state.clampVariant === 'pri-diode-clamp'
       ? 1.24
       : 1.44;

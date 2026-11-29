@@ -13,7 +13,7 @@ import {
 } from './spiceModelLibrary';
 import { solveAcDcDesign } from './acdcEngine';
 import { solveDcDcDesign, syncDcdcTurnsRatioState } from './dcdcEngine';
-import { DCDC_DEFAULT_LOCKS, DcDcLockableKey, optimizeDcDcUnlocked } from './autoOptimizer';
+import { DCDC_DEFAULT_LOCKS, DcDcLockableKey, optimizeDcDcUnlocked, selectOptimalSecDeviceId } from './autoOptimizer';
 import { evaluateDesignAlerts } from './designAlerts';
 import {
   buildHybridCapPreset,
@@ -2045,6 +2045,62 @@ test('SR MOSFET rendering + gate drive across QSPICE/SPICE/LTspice/PLECS and loc
     assert.deepEqual(findPlecsBlockOverlaps(plecs.plecsText, 55, 55), []);
   }
 });
+
+test('Secondary Coil RCD Clamp (sec-rcd-clamp) & secSnubberEnabled gating across solver, optimizer, and all 4 simulation exporters', () => {
+  for (const txType of ['full-bridge', 'center-tapped', 'current-doubler'] as const) {
+    const rcdState: DcDcDesignState = {
+      ...DCDC_PRESETS[0].state,
+      txType,
+      clampVariant: 'sec-rcd-clamp',
+      secSnubberEnabled: false,
+      rectMode: 'sync-fet',
+    };
+    const rcdRes = solveDcDcDesign(rcdState);
+    assert.ok(rcdRes.Rrcd_Ohm > 0 && Number.isFinite(rcdRes.Rrcd_Ohm), `Rrcd_Ohm valid for ${txType}`);
+    assert.ok(rcdRes.Crcd_nF > 0 && Number.isFinite(rcdRes.Crcd_nF), `Crcd_nF valid for ${txType}`);
+
+    const pickedSrInfo = selectOptimalSecDeviceId(rcdState);
+    assert.ok(pickedSrInfo.device.tech !== 'SiC Schottky', `selectOptimalSecDeviceId picks SR MOSFET under sec-rcd-clamp (${pickedSrInfo.deviceId})`);
+
+    const cirNoSnub = generateDcDcSpiceNetlist(rcdState, rcdRes);
+    const qspNoSnub = generateDcDcQspiceBundle(rcdState, rcdRes);
+    const ascNoSnub = generateDcDcLtspiceAsc(rcdState, rcdRes);
+    const plecsNoSnub = generateDcDcPlecsBundle(rcdState, rcdRes);
+
+    // RCD clamp components present across all 4 exporters
+    const expectedDiode = txType === 'full-bridge' ? 'D_RCD' : 'D_RCD1';
+    assert.ok(cirNoSnub.includes(expectedDiode) && cirNoSnub.includes('R_RCD') && cirNoSnub.includes('C_RCD') && cirNoSnub.includes('D_RCD_MODEL'));
+    assert.ok(qspNoSnub.qschContent.includes(expectedDiode) && qspNoSnub.qschContent.includes('R_RCD') && qspNoSnub.qschContent.includes('C_RCD') && qspNoSnub.qschContent.includes('D_RCD_FAST'));
+    assert.ok(qspNoSnub.libContent.includes('D_RCD_FAST'));
+    assert.ok(ascNoSnub.includes(expectedDiode) && ascNoSnub.includes('R_RCD') && ascNoSnub.includes('C_RCD') && ascNoSnub.includes('D_RCD_FAST'));
+    assert.ok(plecsNoSnub.plecsText.includes('D_RCD') && plecsNoSnub.plecsText.includes('R_RCD') && plecsNoSnub.plecsText.includes('C_RCD'));
+
+    // Secondary RC snubber omitted when secSnubberEnabled === false & clampVariant !== 'rc-snubber'
+    assert.ok(!cirNoSnub.includes('R_SNUB'), `SPICE omits R_SNUB when secSnubberEnabled=false (${txType})`);
+    assert.ok(!qspNoSnub.qschContent.includes('R_SNUB'), `QSPICE omits R_SNUB when secSnubberEnabled=false (${txType})`);
+    assert.ok(!ascNoSnub.includes('R_SNUB'), `LTspice omits R_SNUB when secSnubberEnabled=false (${txType})`);
+    assert.ok(!plecsNoSnub.plecsText.includes('R_SNUB'), `PLECS omits R_SNUB when secSnubberEnabled=false (${txType})`);
+
+    // Zero overlaps / pin collisions / unnamed nets in QSPICE & PLECS
+    assert.deepEqual(findQspiceComponentOverlaps(qspNoSnub.qschContent), [], `QSPICE sec-rcd-clamp overlaps (${txType})`);
+    assert.deepEqual(findQspiceWirePinCollisions(qspNoSnub.qschContent), [], `QSPICE sec-rcd-clamp pin collisions (${txType})`);
+    assert.deepEqual(findQspiceUnnamedWireNets(qspNoSnub.qschContent), [], `QSPICE sec-rcd-clamp unnamed nets (${txType})`);
+    assert.deepEqual(findPlecsBlockOverlaps(plecsNoSnub.plecsText, 55, 55), [], `PLECS sec-rcd-clamp overlaps (${txType})`);
+
+    // With secSnubberEnabled: true, BOTH RCD clamp AND RC snubber are emitted cleanly
+    const withBothState: DcDcDesignState = { ...rcdState, secSnubberEnabled: true };
+    const withBothRes = solveDcDcDesign(withBothState);
+    const qspBoth = generateDcDcQspiceBundle(withBothState, withBothRes);
+    const plecsBoth = generateDcDcPlecsBundle(withBothState, withBothRes);
+    assert.ok(qspBoth.qschContent.includes('R_SNUB') && qspBoth.qschContent.includes('R_RCD'));
+    assert.ok(plecsBoth.plecsText.includes('R_SNUB') && plecsBoth.plecsText.includes('R_RCD'));
+    assert.deepEqual(findQspiceComponentOverlaps(qspBoth.qschContent), []);
+    assert.deepEqual(findQspiceWirePinCollisions(qspBoth.qschContent), []);
+    assert.deepEqual(findQspiceUnnamedWireNets(qspBoth.qschContent), []);
+    assert.deepEqual(findPlecsBlockOverlaps(plecsBoth.plecsText, 55, 55), []);
+  }
+});
+
 
 
 

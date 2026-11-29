@@ -534,7 +534,7 @@ export const ACDC_PRESETS: { id: string; title: string; state: AcDcDesignState }
 export type DcDcTopologyFamily = 'psfb-1ph' | 'psfb-2ph' | 'llc-fb' | 'llc-hb';
 export type TransformerSecondaryType = 'center-tapped' | 'full-bridge' | 'current-doubler';
 export type RectifierDeviceType = 'sync-fet' | 'schottky-diode';
-export type ClampVariantType = 'pri-diode-clamp' | 'active-clamp' | 'rc-snubber';
+export type ClampVariantType = 'pri-diode-clamp' | 'active-clamp' | 'sec-rcd-clamp' | 'rc-snubber';
 export type InterleavingPattern = 'none' | 'split-pri' | 'full-interleaved';
 export type DcDcControlType =
   | '2p2z'
@@ -550,6 +550,7 @@ export interface DcDcDesignState {
   txType: TransformerSecondaryType;
   rectMode: RectifierDeviceType;
   clampVariant: ClampVariantType;
+  secSnubberEnabled?: boolean;
   controlType: DcDcControlType;
   presetName: string;
 
