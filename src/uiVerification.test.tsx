@@ -567,4 +567,90 @@ describe('Power Electronics Studio — Automated UI, Button, Theme & Code-Splitt
     });
     host.remove();
   });
+
+  it('Displays actual chosen semiconductor part numbers, Sec RCD Clamp, Active Clamp, and conditional RC snubber on the live circuit schematic', async () => {
+    window.history.replaceState(null, '', '/');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await flushAsync(200);
+
+    const openParamsBtn = host.querySelector('button[title="Open Parameters Panel"]') as HTMLButtonElement | null;
+    if (openParamsBtn) {
+      await act(async () => {
+        openParamsBtn.click();
+      });
+      await flushAsync(60);
+    }
+
+    const getSvgText = () =>
+      Array.from(host.querySelectorAll('svg text'))
+        .map((t) => t.textContent || '')
+        .join(' | ');
+
+    // 1. Default DC-DC schematic displays actual chosen priDevice & secDevice part numbers
+    let svgText = getSvgText();
+    assert.ok(svgText.includes('C3M0032120K') || svgText.includes('IMZA65R027M1H'), `expected actual priDevice ID in schematic SVG, got snippet: ${svgText.slice(0, 200)}`);
+    assert.ok(svgText.includes('IPP110N20N3'), 'expected actual secDevice ID IPP110N20N3 in schematic SVG');
+    assert.ok(!svgText.includes('Cs='), 'RC snubber should be hidden on schematic by default when pri-diode-clamp is active and secSnubberEnabled is off');
+
+    // 2. Switching to Sec RCD Clamp draws Drcd / Rrcd / Crcd on the schematic
+    const secRcdBtn = findButtonByText(host, 'Sec RCD Clamp');
+    assert.ok(secRcdBtn, 'expected Sec RCD Clamp button in Clamping / Snubber Network');
+    await act(async () => {
+      secRcdBtn.click();
+    });
+    await flushAsync(80);
+    svgText = getSvgText();
+    assert.ok(svgText.includes('Drcd') && svgText.includes('Rrcd=') && svgText.includes('Crcd='), 'expected wired Drcd/Rrcd/Crcd on schematic when Sec RCD Clamp is active');
+
+    // 3. Toggling "Add Secondary RC Snubber on Diagram & Sim" shows Rs= / Cs= on the schematic
+    const snubCheckbox = Array.from(host.querySelectorAll('label')).find((l) =>
+      (l.textContent || '').includes('Add Secondary RC Snubber on Diagram & Sim')
+    )?.querySelector('input[type="checkbox"]') as HTMLInputElement | undefined;
+    assert.ok(snubCheckbox, 'expected Add Secondary RC Snubber on Diagram & Sim checkbox');
+    await act(async () => {
+      snubCheckbox.click();
+    });
+    await flushAsync(80);
+    svgText = getSvgText();
+    assert.ok(svgText.includes('Rs=') && svgText.includes('Cs='), 'expected wired Rs/Cs snubber on schematic when checkbox is enabled');
+
+    // 4. Switching to Active Clamp draws wired Qcl + Ccl
+    const activeClampBtn = findButtonByText(host, 'Active Clamp');
+    assert.ok(activeClampBtn, 'expected Active Clamp button');
+    await act(async () => {
+      activeClampBtn.click();
+    });
+    await flushAsync(80);
+    svgText = getSvgText();
+    assert.ok(svgText.includes('Qcl') && svgText.includes('Ccl'), 'expected wired Qcl/Ccl on schematic when Active Clamp is active');
+
+    // 5. Switching rectMode to Schottky Diode then back to Sync MOSFET updates the SVG schematic component label cleanly
+    const diodeBtn = findButtonByText(host, 'Schottky Diode');
+    const srBtn = findButtonByText(host, 'Sync MOSFET (SR)');
+    assert.ok(diodeBtn && srBtn);
+    await act(async () => {
+      diodeBtn.click();
+    });
+    await flushAsync(80);
+    svgText = getSvgText();
+    assert.ok(svgText.includes('C4D20120D') || svgText.includes('STPSC10H065DY'), 'expected auto-selected SiC Schottky diode label on schematic SVG');
+
+    await act(async () => {
+      srBtn.click();
+    });
+    await flushAsync(80);
+    svgText = getSvgText();
+    assert.ok(!svgText.includes('C4D20120D'), 'expected SR MOSFET label on schematic SVG after switching back to Sync MOSFET (SR)');
+
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+  });
 });

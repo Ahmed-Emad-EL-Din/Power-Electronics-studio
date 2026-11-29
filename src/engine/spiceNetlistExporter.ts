@@ -234,8 +234,32 @@ export function generateDcDcSpiceNetlist(
     );
   }
 
+  const emitSecSnubber = state.clampVariant === 'rc-snubber' || state.secSnubberEnabled !== false;
+  const emitSecRcd = state.clampVariant === 'sec-rcd-clamp';
   const rSnubStr = Math.max(2, res.Rsnub_Ohm).toFixed(1);
   const cSnubStr = `${Math.max(220, Math.round(res.Csnub_pF))}p`;
+  const rcdClampLines = (rectNode: string, includeModel: boolean): string[] => {
+    if (!emitSecRcd) return [];
+    const lines =
+      state.txType === 'center-tapped' || state.txType === 'current-doubler'
+        ? [
+            `* Secondary Coil RCD Clamp (${res.Rrcd_Ohm} Ohm || ${res.Crcd_nF} nF)`,
+            `D_RCD1 sec_p rcd_clamp D_RCD_MODEL`,
+            `D_RCD2 sec_n rcd_clamp D_RCD_MODEL`,
+            `C_RCD rcd_clamp 0 ${res.Crcd_nF}n`,
+            `R_RCD rcd_clamp 0 ${res.Rrcd_Ohm}`,
+          ]
+        : [
+            `* Secondary Coil RCD Clamp (${res.Rrcd_Ohm} Ohm || ${res.Crcd_nF} nF)`,
+            `D_RCD ${rectNode} rcd_clamp D_RCD_MODEL`,
+            `C_RCD rcd_clamp 0 ${res.Crcd_nF}n`,
+            `R_RCD rcd_clamp 0 ${res.Rrcd_Ohm}`,
+          ];
+    if (includeModel) {
+      lines.push(`.MODEL D_RCD_MODEL D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)`);
+    }
+    return lines;
+  };
   if (state.txType === 'center-tapped') {
     header.push(
       `L_PRI pri_hot isns_node ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, res.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
@@ -244,10 +268,10 @@ export function generateDcDcSpiceNetlist(
       `L_SEC2 sec_ct sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 L_SEC2 0.9995`,
       ``,
-      `* Secondary Center-Tapped Rectifier (${state.rectMode} -> ${secModel.subcktName}) & RC Snubber`,
+      `* Secondary Center-Tapped Rectifier (${state.rectMode} -> ${secModel.subcktName})${emitSecSnubber ? ' & RC Snubber' : ''}`,
       ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect', 'VGS_DRV'),
-      `R_SNUB sec_ct snub_mid ${rSnubStr}`,
-      `C_SNUB snub_mid 0 ${cSnubStr}`,
+      ...rcdClampLines('sec_ct', true),
+      ...(emitSecSnubber ? [`R_SNUB sec_ct snub_mid ${rSnubStr}`, `C_SNUB snub_mid 0 ${cSnubStr}`] : []),
       `L_OUT sec_ct v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   } else if (state.txType === 'current-doubler') {
@@ -257,12 +281,17 @@ export function generateDcDcSpiceNetlist(
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
       ``,
-      `* Secondary Current-Doubler Rectifier (${state.rectMode} -> ${secModel.subcktName}) & RC Snubbers`,
+      `* Secondary Current-Doubler Rectifier (${state.rectMode} -> ${secModel.subcktName})${emitSecSnubber ? ' & RC Snubbers' : ''}`,
       ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect', 'VGS_DRV'),
-      `R_SNUB1 sec_p snub_p ${rSnubStr}`,
-      `C_SNUB1 snub_p 0 ${cSnubStr}`,
-      `R_SNUB2 sec_n snub_n ${rSnubStr}`,
-      `C_SNUB2 snub_n 0 ${cSnubStr}`,
+      ...rcdClampLines('sec_p', true),
+      ...(emitSecSnubber
+        ? [
+            `R_SNUB1 sec_p snub_p ${rSnubStr}`,
+            `C_SNUB1 snub_p 0 ${cSnubStr}`,
+            `R_SNUB2 sec_n snub_n ${rSnubStr}`,
+            `C_SNUB2 snub_n 0 ${cSnubStr}`,
+          ]
+        : []),
       `L_OUT1 sec_p v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
       `L_OUT2 sec_n v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
@@ -273,10 +302,10 @@ export function generateDcDcSpiceNetlist(
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
       ``,
-      `* Secondary Full-Bridge Rectifier (${state.rectMode} -> ${secModel.subcktName}) & RC Snubber`,
+      `* Secondary Full-Bridge Rectifier (${state.rectMode} -> ${secModel.subcktName})${emitSecSnubber ? ' & RC Snubber' : ''}`,
       ...buildDcDcSrSpiceLines(state.txType, secModel.subcktName, useSrMosfet, 'v_rect', 'VGS_DRV'),
-      `R_SNUB v_rect snub_mid ${rSnubStr}`,
-      `C_SNUB snub_mid 0 ${cSnubStr}`,
+      ...rcdClampLines('v_rect', true),
+      ...(emitSecSnubber ? [`R_SNUB v_rect snub_mid ${rSnubStr}`, `C_SNUB snub_mid 0 ${cSnubStr}`] : []),
       `L_OUT v_rect v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   }
@@ -733,6 +762,22 @@ export function generateCombinedSystemSpiceNetlist(
       : `C_BLK pri_lk pri_hot ${dcPassives.Cblk_uF.toFixed(2)}u Rser=${dcPassives.Cblk_esr_mOhm.toFixed(1)}m`
   );
 
+  const emitSecSnubber = dcdcState.clampVariant === 'rc-snubber' || dcdcState.secSnubberEnabled !== false;
+  const emitSecRcd = dcdcState.clampVariant === 'sec-rcd-clamp';
+  const combRcdLines = emitSecRcd
+    ? [
+        ...(dcdcState.txType === 'center-tapped' || dcdcState.txType === 'current-doubler'
+          ? [
+              `D_RCD1 sec_p rcd_clamp D_RCD_MODEL`,
+              `D_RCD2 sec_n rcd_clamp D_RCD_MODEL`,
+            ]
+          : [`D_RCD v_rect_sec rcd_clamp D_RCD_MODEL`]),
+        `C_RCD rcd_clamp 0 ${dcdcRes.Crcd_nF}n`,
+        `R_RCD rcd_clamp 0 ${dcdcRes.Rrcd_Ohm}`,
+        `.MODEL D_RCD_MODEL D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)`,
+      ]
+    : [];
+
   if (dcdcState.txType === 'center-tapped') {
     lines.push(
       `L_PRI pri_hot isns_node ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, dcdcRes.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
@@ -741,6 +786,13 @@ export function generateCombinedSystemSpiceNetlist(
       `L_SEC2 sec_ct sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 L_SEC2 0.9995`,
       ...buildDcDcSrSpiceLines(dcdcState.txType, secModel.subcktName, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
+      ...combRcdLines,
+      ...(emitSecSnubber
+        ? [
+            `R_SNUB sec_ct snub_mid ${Math.max(2, dcdcRes.Rsnub_Ohm).toFixed(1)}`,
+            `C_SNUB snub_mid 0 ${Math.max(220, Math.round(dcdcRes.Csnub_pF))}p`,
+          ]
+        : []),
       `L_OUT sec_ct v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   } else if (dcdcState.txType === 'current-doubler') {
@@ -750,6 +802,15 @@ export function generateCombinedSystemSpiceNetlist(
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
       ...buildDcDcSrSpiceLines(dcdcState.txType, secModel.subcktName, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
+      ...combRcdLines,
+      ...(emitSecSnubber
+        ? [
+            `R_SNUB1 sec_p snub_p ${Math.max(2, dcdcRes.Rsnub_Ohm).toFixed(1)}`,
+            `C_SNUB1 snub_p 0 ${Math.max(220, Math.round(dcdcRes.Csnub_pF))}p`,
+            `R_SNUB2 sec_n snub_n ${Math.max(2, dcdcRes.Rsnub_Ohm).toFixed(1)}`,
+            `C_SNUB2 snub_n 0 ${Math.max(220, Math.round(dcdcRes.Csnub_pF))}p`,
+          ]
+        : []),
       `L_OUT1 sec_p v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
       `L_OUT2 sec_n v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
@@ -760,8 +821,13 @@ export function generateCombinedSystemSpiceNetlist(
       `L_SEC1 sec_p sec_n ${Lsec_uH.toFixed(3)}u`,
       `K_TX L_PRI L_SEC1 0.9995`,
       ...buildDcDcSrSpiceLines(dcdcState.txType, secModel.subcktName, useSrMosfet, 'v_rect_sec', 'VGS_DC'),
-      `R_SNUB v_rect_sec snub_mid ${Math.max(2, dcdcRes.Rsnub_Ohm).toFixed(1)}`,
-      `C_SNUB snub_mid 0 ${Math.max(220, Math.round(dcdcRes.Csnub_pF))}p`,
+      ...combRcdLines,
+      ...(emitSecSnubber
+        ? [
+            `R_SNUB v_rect_sec snub_mid ${Math.max(2, dcdcRes.Rsnub_Ohm).toFixed(1)}`,
+            `C_SNUB snub_mid 0 ${Math.max(220, Math.round(dcdcRes.Csnub_pF))}p`,
+          ]
+        : []),
       `L_OUT v_rect_sec v_out ${dcPassives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   }

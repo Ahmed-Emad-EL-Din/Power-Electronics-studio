@@ -1200,6 +1200,11 @@ function buildDcDcPowerStageLines(
 
     const rSnubStr = Math.max(2, res.Rsnub_Ohm).toFixed(1);
     const cSnubStr = `${Math.max(220, Math.round(res.Csnub_pF))}p`;
+    const emitSecSnubber = state.clampVariant === 'rc-snubber' || state.secSnubberEnabled !== false;
+    const emitSecRcd = state.clampVariant === 'sec-rcd-clamp';
+    const rcdClamp = suffix ? `rcd_clamp${suffix}` : 'rcd_clamp';
+    const rRcdStr = `${Math.max(10, Math.round(res.Rrcd_Ohm))}`;
+    const cRcdStr = `${Math.max(10, Math.round(res.Crcd_nF))}n`;
     const gsr1 = suffix ? `gsr1${suffix}` : 'gsr1';
     const gsr2 = suffix ? `gsr2${suffix}` : 'gsr2';
     const gsr3 = suffix ? `gsr3${suffix}` : 'gsr3';
@@ -1247,12 +1252,34 @@ function buildDcDcPowerStageLines(
 
         netLabel(8600, 1600 + dy, secCt),
         wire(8600, 1600 + dy, 9600, 1600 + dy, secCt),
-        ...qsymR(`R_SNUB${suffix}`, rSnubStr, 8700, 1100 + dy, 0),
-        ...qsymC(`C_SNUB${suffix}`, cSnubStr, 8700, 500 + dy, 0),
-        wire(8700, 1600 + dy, 8700, 1300 + dy, secCt),
-        wire(8700, 900 + dy, 8700, 700 + dy, snubMid),
-        netLabel(8700, 800 + dy, snubMid),
-        wire(8700, 300 + dy, 8700, 0 + dy, 'GND'),
+        ...(emitSecRcd
+          ? [
+              ...qsymDiodeNative(`D_RCD1${suffix}`, 'D_RCD_FAST', 6800, 1100 + dy, 0),
+              ...qsymDiodeNative(`D_RCD2${suffix}`, 'D_RCD_FAST', 7300, 1100 + dy, 0),
+              netLabel(6800, 900 + dy, secP),
+              netLabel(7300, 900 + dy, secN),
+              ...qsymC(`C_RCD${suffix}`, cRcdStr, 7800, 500 + dy, 0),
+              ...qsymR(`R_RCD${suffix}`, rRcdStr, 8250, 500 + dy, 0),
+              wire(6800, 1300 + dy, 7300, 1300 + dy, rcdClamp),
+              wire(7300, 1300 + dy, 7800, 1300 + dy, rcdClamp),
+              wire(7800, 1300 + dy, 8250, 1300 + dy, rcdClamp),
+              wire(7800, 700 + dy, 7800, 1300 + dy, rcdClamp),
+              wire(8250, 700 + dy, 8250, 1300 + dy, rcdClamp),
+              netLabel(7550, 1300 + dy, rcdClamp),
+              wire(7800, 300 + dy, 7800, 0 + dy, 'GND'),
+              wire(8250, 300 + dy, 8250, 0 + dy, 'GND'),
+            ]
+          : []),
+        ...(emitSecSnubber
+          ? [
+              ...qsymR(`R_SNUB${suffix}`, rSnubStr, 8700, 1100 + dy, 0),
+              ...qsymC(`C_SNUB${suffix}`, cSnubStr, 8700, 500 + dy, 0),
+              wire(8700, 1600 + dy, 8700, 1300 + dy, secCt),
+              wire(8700, 900 + dy, 8700, 700 + dy, snubMid),
+              netLabel(8700, 800 + dy, snubMid),
+              wire(8700, 300 + dy, 8700, 0 + dy, 'GND'),
+            ]
+          : []),
         ...qsymL(`L_OUT${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 9800, 1600 + dy, 2, false, `Rser=${loRser}`),
         wire(10000, 1600 + dy, coutStartX, 1600 + dy, 'v_out'),
         ...(includeSharedBuses ? [] : [netLabel(coutStartX, 1600 + dy, 'v_out')])
@@ -1297,23 +1324,47 @@ function buildDcDcPowerStageLines(
         wire(sx1, 0 + dy, coutStartX, 0 + dy, 'GND'),
         netLabel(sx1, 0 + dy, 'GND'),
 
-        // Current-Doubler Snubbers & Dual Output Inductors L_OUT1 / L_OUT2
-        ...qsymR(`R_SNUB${suffix}`, rSnubStr, 8700, 1100 + dy, 0),
-        ...qsymC(`C_SNUB${suffix}`, cSnubStr, 8700, 500 + dy, 0),
-        wire(8700, 1400 + dy, 8700, 1300 + dy, secP),
-        wire(8700, 900 + dy, 8700, 700 + dy, snubMid),
-        netLabel(8700, 800 + dy, snubMid),
-        wire(8700, 300 + dy, 8700, 0 + dy, 'GND'),
+        // Current-Doubler Snubbers, Optional Secondary RCD Clamp & Dual Output Inductors L_OUT1 / L_OUT2
+        ...(emitSecRcd
+          ? [
+              ...qsymDiodeNative(`D_RCD1${suffix}`, 'D_RCD_FAST', 8000, 2000 + dy, 0),
+              ...qsymDiodeNative(`D_RCD2${suffix}`, 'D_RCD_FAST', 8500, 2000 + dy, 0),
+              netLabel(8000, 1800 + dy, secP),
+              netLabel(8500, 1800 + dy, secN),
+              ...qsymC(`C_RCD${suffix}`, cRcdStr, 9050, 2000 + dy, 0),
+              ...qsymR(`R_RCD${suffix}`, rRcdStr, 9550, 2000 + dy, 0),
+              wire(8000, 2200 + dy, 8500, 2200 + dy, rcdClamp),
+              wire(8500, 2200 + dy, 9050, 2200 + dy, rcdClamp),
+              wire(9050, 2200 + dy, 9550, 2200 + dy, rcdClamp),
+              netLabel(8800, 2200 + dy, rcdClamp),
+              netLabel(9050, 1800 + dy, 'GND'),
+              netLabel(9550, 1800 + dy, 'GND'),
+            ]
+          : []),
+        ...(emitSecSnubber
+          ? [
+              ...qsymR(`R_SNUB${suffix}`, rSnubStr, 8700, 1100 + dy, 0),
+              ...qsymC(`C_SNUB${suffix}`, cSnubStr, 8700, 500 + dy, 0),
+              wire(8700, 1400 + dy, 8700, 1300 + dy, secP),
+              wire(8700, 900 + dy, 8700, 700 + dy, snubMid),
+              netLabel(8700, 800 + dy, snubMid),
+              wire(8700, 300 + dy, 8700, 0 + dy, 'GND'),
+            ]
+          : []),
 
         ...qsymL(`L_OUT1${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 9800, 1400 + dy, 2, false, `Rser=${loRser}`),
         ...qsymL(`L_OUT2${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 9800, 600 + dy, 2, false, `Rser=${loRser}`),
 
-        ...qsymR(`R_SNUB2${suffix}`, rSnubStr, 10800, 1100 + dy, 0),
-        ...qsymC(`C_SNUB2${suffix}`, cSnubStr, 10800, 500 + dy, 0),
-        netLabel(10800, 1300 + dy, secN),
-        wire(10800, 900 + dy, 10800, 700 + dy, snubMid2),
-        netLabel(10800, 800 + dy, snubMid2),
-        wire(10800, 300 + dy, 10800, 0 + dy, 'GND'),
+        ...(emitSecSnubber
+          ? [
+              ...qsymR(`R_SNUB2${suffix}`, rSnubStr, 10800, 1100 + dy, 0),
+              ...qsymC(`C_SNUB2${suffix}`, cSnubStr, 10800, 500 + dy, 0),
+              netLabel(10800, 1300 + dy, secN),
+              wire(10800, 900 + dy, 10800, 700 + dy, snubMid2),
+              netLabel(10800, 800 + dy, snubMid2),
+              wire(10800, 300 + dy, 10800, 0 + dy, 'GND'),
+            ]
+          : []),
 
         wire(10000, 1400 + dy, 11400, 1400 + dy, 'v_out'),
         wire(10000, 600 + dy, 11400, 600 + dy, 'v_out'),
@@ -1360,7 +1411,7 @@ function buildDcDcPowerStageLines(
         wire(6700, 900 + dy, sx2, 900 + dy, secN),
 
         wire(sx1, 1600 + dy, sx2, 1600 + dy, vRectSec),
-        wire(sx2, 1600 + dy, 9000, 1600 + dy, vRectSec),
+        wire(sx2, 1600 + dy, 9900, 1600 + dy, vRectSec),
         netLabel(8300, 1600 + dy, vRectSec),
         wire(sx1, 1200 + dy, sx1, 600 + dy, secP),
         netLabel(sx1, 900 + dy, secP),
@@ -1371,13 +1422,33 @@ function buildDcDcPowerStageLines(
         wire(sx1, 0 + dy, coutStartX, 0 + dy, 'GND'),
         netLabel(sx1, 0 + dy, 'GND'),
 
+        // Optional Secondary Coil RCD Clamp (D_RCD + C_RCD || R_RCD)
+        ...(emitSecRcd
+          ? [
+              ...qsymDiodeNative(`D_RCD${suffix}`, 'D_RCD_FAST', 8150, 1900 + dy, 0),
+              wire(8150, 1600 + dy, 8150, 1700 + dy, vRectSec),
+              ...qsymC(`C_RCD${suffix}`, cRcdStr, 8600, 2300 + dy, 0),
+              ...qsymR(`R_RCD${suffix}`, rRcdStr, 9050, 2300 + dy, 0),
+              wire(8150, 2100 + dy, 8150, 2500 + dy, rcdClamp),
+              wire(8150, 2500 + dy, 8600, 2500 + dy, rcdClamp),
+              wire(8600, 2500 + dy, 9050, 2500 + dy, rcdClamp),
+              netLabel(8400, 2500 + dy, rcdClamp),
+              netLabel(8600, 2100 + dy, 'GND'),
+              netLabel(9050, 2100 + dy, 'GND'),
+            ]
+          : []),
+
         // Secondary RC snubber damps L_lk-C_oss rectifier commutation ringing
-        ...qsymR(`R_SNUB${suffix}`, rSnubStr, 9000, 1100 + dy, 0),
-        ...qsymC(`C_SNUB${suffix}`, cSnubStr, 9000, 500 + dy, 0),
-        wire(9000, 1600 + dy, 9000, 1300 + dy, vRectSec),
-        wire(9000, 900 + dy, 9000, 700 + dy, snubMid),
-        netLabel(9000, 800 + dy, snubMid),
-        wire(9000, 300 + dy, 9000, 0 + dy, 'GND'),
+        ...(emitSecSnubber
+          ? [
+              ...qsymR(`R_SNUB${suffix}`, rSnubStr, 9000, 1100 + dy, 0),
+              ...qsymC(`C_SNUB${suffix}`, cSnubStr, 9000, 500 + dy, 0),
+              wire(9000, 1600 + dy, 9000, 1300 + dy, vRectSec),
+              wire(9000, 900 + dy, 9000, 700 + dy, snubMid),
+              netLabel(9000, 800 + dy, snubMid),
+              wire(9000, 300 + dy, 9000, 0 + dy, 'GND'),
+            ]
+          : []),
 
         ...qsymL(`L_OUT${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 10100, 1600 + dy, 2, false, `Rser=${loRser}`),
         wire(10300, 1600 + dy, coutStartX, 1600 + dy, 'v_out'),
@@ -1461,6 +1532,7 @@ function buildDcDcQsch(
   const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(state, res);
   const stage = buildDcDcPowerStageLines(state, res, priModel, secModel, useSrMosfet, overrides);
   const hasPriDiodeClamp = !res.isLLC && state.clampVariant === 'pri-diode-clamp';
+  const hasSecRcdClamp = state.clampVariant === 'sec-rcd-clamp';
   const rSenseOhm = Math.max(0.0005, state.Rsense_mOhm * 1e-3);
   const seTsw = res.Se_ramp_V_us * 1e6 * (0.5 / fswHz);
 
@@ -1733,6 +1805,16 @@ function buildDcDcQsch(
           ),
         ]
       : []),
+    ...(hasSecRcdClamp
+      ? [
+          directiveText(
+            11000,
+            -500,
+            '.MODEL D_RCD_FAST D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)',
+            0.9
+          ),
+        ]
+      : []),
     directiveText(
       11000,
       -1420,
@@ -1792,6 +1874,7 @@ function buildDcDcCblockQsch(
   const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(state, res);
   const stage = buildDcDcPowerStageLines(state, res, priModel, secModel, useSrMosfet, overrides);
   const hasPriDiodeClamp = !res.isLLC && state.clampVariant === 'pri-diode-clamp';
+  const hasSecRcdClamp = state.clampVariant === 'sec-rcd-clamp';
 
   const lines: string[] = [
     '«schematic',
@@ -1896,6 +1979,16 @@ function buildDcDcCblockQsch(
             3800,
             -900,
             '.MODEL D_CLMP_FAST D(Is=1e-10 N=1.2 Rs=0.05 Cjo=80p tt=15n BV=1200)',
+            0.9
+          ),
+        ]
+      : []),
+    ...(hasSecRcdClamp
+      ? [
+          directiveText(
+            3800,
+            -600,
+            '.MODEL D_RCD_FAST D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)',
             0.9
           ),
         ]
@@ -2643,6 +2736,7 @@ export function generateDcDcQspiceBundle(
   const priModel = generateManufacturerMosfetSubckt(res.priDevice, state.nParallelPri);
   const { model: secModel } = resolveDcDcSecModel(state, res);
   const hasPriDiodeClamp = !res.isLLC && state.clampVariant === 'pri-diode-clamp';
+  const hasSecRcdClamp = state.clampVariant === 'sec-rcd-clamp';
   const libContent = toCrlf(
     [
       `* VoltCraft Power Electronics Studio -- Manufacturer SPICE Model Library`,
@@ -2654,6 +2748,9 @@ export function generateDcDcQspiceBundle(
       secModel.spiceText,
       ...(hasPriDiodeClamp
         ? [``, `.MODEL D_CLMP_FAST D(Is=1e-10 N=1.2 Rs=0.05 Cjo=80p tt=15n BV=1200)`]
+        : []),
+      ...(hasSecRcdClamp
+        ? [``, `.MODEL D_RCD_FAST D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)`]
         : []),
       ``,
     ].join('\n')
@@ -3012,6 +3109,7 @@ export function generateCombinedSystemQspiceBundle(
   const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(dcdcState, dcdcRes);
 
   const hasPriDiodeClamp = !dcdcRes.isLLC && dcdcState.clampVariant === 'pri-diode-clamp';
+  const hasSecRcdClamp = dcdcState.clampVariant === 'sec-rcd-clamp';
   const uniqueSubckts = Array.from(
     new Map<string, string>([
       [swModel.subcktName, swModel.spiceText],
@@ -3036,6 +3134,9 @@ export function generateCombinedSystemQspiceBundle(
       ...uniqueSubckts,
       ...(hasPriDiodeClamp
         ? [``, `.MODEL D_CLMP_FAST D(Is=1e-10 N=1.2 Rs=0.05 Cjo=80p tt=15n BV=1200)`]
+        : []),
+      ...(hasSecRcdClamp
+        ? [``, `.MODEL D_RCD_FAST D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)`]
         : []),
       ``,
     ].join('\n')
@@ -3154,6 +3255,16 @@ export function generateCombinedSystemQspiceBundle(
               10000,
               dirTopY + 300,
               '.MODEL D_CLMP_FAST D(Is=1e-10 N=1.2 Rs=0.05 Cjo=80p tt=15n BV=1200)',
+              0.9
+            ),
+          ]
+        : []),
+      ...(hasSecRcdClamp
+        ? [
+            directiveText(
+              10000,
+              dirTopY + 600,
+              '.MODEL D_RCD_FAST D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)',
               0.9
             ),
           ]

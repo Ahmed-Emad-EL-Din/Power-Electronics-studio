@@ -4,6 +4,7 @@ import {
   DcDcDesignState,
   DCDC_PRESETS,
   ACDC_PRESETS,
+  SEMICONDUCTOR_DATABASE,
 } from '../data/databases';
 import {
   ACDC_DEFAULT_LOCKS,
@@ -179,19 +180,40 @@ export const DesignSolverProvider: React.FC<DesignSolverProviderProps> = ({
           Ns_turns: dcdcLocked.Ns_turns,
         });
       }
+      const useAutoOpt = !(options?.bypassAutoOpt || !dcdcAutoOpt || changedKey === 'presetName');
       if (
+        !useAutoOpt &&
         !options?.bypassAutoOpt &&
         changedKey !== 'presetName' &&
-        (changedKey === 'rectMode' || patch.rectMode !== undefined) &&
         !dcdcLocked.secDeviceId &&
-        patch.secDeviceId === undefined
+        patch.secDeviceId === undefined &&
+        (changedKey === 'rectMode' ||
+          patch.rectMode !== undefined ||
+          (candidate.rectMode === 'sync-fet' &&
+            (changedKey === 'txType' ||
+              changedKey === 'Vout_V' ||
+              changedKey === 'Vin_max_V' ||
+              changedKey === 'turnsRatio_n' ||
+              changedKey === 'Np_turns' ||
+              changedKey === 'Ns_turns' ||
+              changedKey === 'clampVariant' ||
+              changedKey === 'topology')))
       ) {
-        const pickedSecId = selectOptimalSecDeviceId(candidate).deviceId;
-        if (pickedSecId !== candidate.secDeviceId) {
-          candidate = { ...candidate, secDeviceId: pickedSecId };
+        const pick = selectOptimalSecDeviceId(candidate);
+        const curSec = SEMICONDUCTOR_DATABASE.find((d) => d.id === candidate.secDeviceId);
+        const techMismatch =
+          candidate.rectMode === 'sync-fet'
+            ? curSec?.tech === 'SiC Schottky'
+            : curSec?.tech !== 'SiC Schottky';
+        const voltageShortfall = !curSec || curSec.Vds_max_V < pick.vSecReqStrict;
+        if (
+          (changedKey === 'rectMode' || patch.rectMode !== undefined || techMismatch || voltageShortfall) &&
+          pick.deviceId !== candidate.secDeviceId
+        ) {
+          candidate = { ...candidate, secDeviceId: pick.deviceId };
         }
       }
-      if (options?.bypassAutoOpt || !dcdcAutoOpt || changedKey === 'presetName') {
+      if (!useAutoOpt) {
         dcdcStateRef.current = candidate;
         setDcdcState(candidate);
         if (options?.bypassAutoOpt) {

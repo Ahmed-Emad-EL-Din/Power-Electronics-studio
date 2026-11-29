@@ -590,6 +590,55 @@ export function generateDcDcLtspiceAsc(
     asc.flag(2320, Y_OUT_RAIL, 'v_out');
   }
 
+  // Secondary RC Snubber & Optional Secondary Coil RCD Clamp
+  const emitSecSnubber = state.clampVariant === 'rc-snubber' || state.secSnubberEnabled !== false;
+  const emitSecRcd = state.clampVariant === 'sec-rcd-clamp';
+  const rSnubStr = Math.max(2, res.Rsnub_Ohm).toFixed(1);
+  const cSnubStr = `${Math.max(220, Math.round(res.Csnub_pF))}p`;
+  if (emitSecSnubber) {
+    const xSnub = 2352;
+    const snubFlag = state.txType === 'center-tapped' ? 'sec_ct' : state.txType === 'current-doubler' ? 'sec_p' : 'v_rect';
+    if (state.txType === 'full-bridge') {
+      asc.flag(2112, Y_OUT_RAIL, 'v_rect');
+    }
+    asc.flag(xSnub, 304, snubFlag);
+    const rSnub = asc.placeVerticalRes(xSnub, 320, 'R_SNUB', rSnubStr);
+    const cSnub = asc.placeVerticalCap(xSnub, 432, 'C_SNUB', cSnubStr);
+    asc.wirePath([[xSnub, 304], rSnub.top]);
+    asc.wirePath([rSnub.bot, cSnub.top]);
+    asc.wirePath([cSnub.bot, [xSnub, Y_SEC_GND]]);
+    asc.gnd(xSnub, Y_SEC_GND);
+  }
+  if (emitSecRcd) {
+    const rRcdStr = `${Math.max(10, Math.round(res.Rrcd_Ohm))}`;
+    const cRcdStr = `${Math.max(10, Math.round(res.Crcd_nF))}n`;
+    if (state.txType === 'center-tapped' || state.txType === 'current-doubler') {
+      const dRcd1 = asc.placeVerticalDiodeUp('schottky', 2144, 336, 'D_RCD1', 'D_RCD_FAST', true);
+      const dRcd2 = asc.placeVerticalDiodeUp('schottky', 2208, 336, 'D_RCD2', 'D_RCD_FAST', true);
+      asc.flag(2144, 432, 'sec_p');
+      asc.flag(2208, 432, 'sec_n');
+      asc.wirePath([dRcd1.anode, [2144, 432]]);
+      asc.wirePath([dRcd2.anode, [2208, 432]]);
+      asc.wirePath([dRcd1.cathode, [2144, 304], [2288, 304]]);
+      asc.wirePath([dRcd2.cathode, [2208, 304]]);
+    } else {
+      asc.flag(2112, Y_OUT_RAIL, 'v_rect');
+      const dRcd = asc.placeVerticalDiodeUp('schottky', 2176, 336, 'D_RCD', 'D_RCD_FAST', true);
+      asc.flag(2176, 432, 'v_rect');
+      asc.wirePath([dRcd.anode, [2176, 432]]);
+      asc.wirePath([dRcd.cathode, [2176, 304], [2288, 304]]);
+    }
+    asc.flag(2256, 304, 'rcd_clamp');
+    const cRcd = asc.placeVerticalCap(2256, 368, 'C_RCD', cRcdStr);
+    const rRcd = asc.placeVerticalRes(2304, 368, 'R_RCD', rRcdStr);
+    asc.wirePath([[2256, 304], cRcd.top]);
+    asc.wirePath([[2288, 304], [2304, 304], rRcd.top]);
+    asc.wirePath([cRcd.bot, [2256, Y_SEC_GND]]);
+    asc.wirePath([rRcd.bot, [2304, Y_SEC_GND]]);
+    asc.gnd(2256, Y_SEC_GND);
+    asc.gnd(2304, Y_SEC_GND);
+  }
+
   // Hybrid Output Capacitor Bank (parallel Multi-Technology Branches) & Load Resistor
   let lastCoutX = coutBaseX;
   coutUnits.forEach((u, idx) => {
@@ -852,19 +901,26 @@ export function generateDcDcLtspiceAsc(
     992,
     `.meas TRAN Ipri_rms RMS I(L_LK) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`
   );
+  if (emitSecRcd) {
+    asc.directive(
+      X_DIR,
+      1024,
+      '.MODEL D_RCD_FAST D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)'
+    );
+  }
   asc.comment(
     X_DIR,
-    1048,
+    1056,
     `Primary: ${priModel.manufacturer} ${res.priDevice.id} x${state.nParallelPri}`
   );
   asc.comment(
     X_DIR,
-    1080,
+    1088,
     `Secondary: ${secModel.manufacturer} ${res.secDevice.id} x${state.nParallelSec} (${state.rectMode})`
   );
   asc.comment(
     X_DIR,
-    1112,
+    1120,
     `PCMC Slope Se=${res.Se_ramp_V_us.toFixed(3)} V/us | mc=${res.mc_slope.toFixed(2)} | Qp(wc)=${res.Qp_subharmonic_wc.toFixed(2)}`
   );
 
@@ -1305,6 +1361,13 @@ export function generateCombinedSystemLtspiceAsc(
   asc.directive(80, Y_DIR + 160, `.tran 0 ${tStop_ms}m 0 100n`);
   asc.directive(80, Y_DIR + 200, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);
   asc.directive(80, Y_DIR + 240, `.meas TRAN Vout_avg AVG V(v_out) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);
+  if (dcdcState.clampVariant === 'sec-rcd-clamp') {
+    asc.directive(
+      1400,
+      Y_DIR + 240,
+      '.MODEL D_RCD_FAST D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)'
+    );
+  }
 
   // Deduplicated Manufacturer .SUBCKT Blocks
   const subckts = Array.from(
