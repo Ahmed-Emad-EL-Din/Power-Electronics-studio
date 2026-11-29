@@ -736,7 +736,7 @@ export function generateDcDcLtspiceAsc(
         720,
         768,
         'B_GSR1',
-        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_n)-V(sec_p)-0.8)))'
+        'V={VGS_DRV}*0.5*(1+tanh(18*(-V(sec_p)-0.06)))'
       );
       asc.flag(720, 752, 'gsr1');
       asc.wirePath([[720, 752], bgsr1.pos]);
@@ -748,7 +748,7 @@ export function generateDcDcLtspiceAsc(
         720,
         992,
         'B_GSR2',
-        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_p)-V(sec_n)-0.8)))'
+        'V={VGS_DRV}*0.5*(1+tanh(18*(-V(sec_n)-0.06)))'
       );
       asc.flag(720, 976, 'gsr2');
       asc.wirePath([[720, 976], bgsr2.pos]);
@@ -760,7 +760,7 @@ export function generateDcDcLtspiceAsc(
         720,
         768,
         'B_GSR1',
-        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_p)-V(sec_n)-0.8)))'
+        'V={VGS_DRV}*0.5*(1+tanh(18*(V(sec_p)-V(v_rect)-0.06)))'
       );
       asc.flag(720, 752, 'gsr1');
       asc.wirePath([[720, 752], bgsr1.pos]);
@@ -772,7 +772,7 @@ export function generateDcDcLtspiceAsc(
         720,
         992,
         'B_GSR2',
-        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_n)-V(sec_p)-0.8)))'
+        'V={VGS_DRV}*0.5*(1+tanh(18*(-V(sec_p)-0.06)))'
       );
       asc.flag(720, 976, 'gsr2');
       asc.wirePath([[720, 976], bgsr2.pos]);
@@ -784,7 +784,7 @@ export function generateDcDcLtspiceAsc(
         864,
         768,
         'B_GSR3',
-        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_n)-V(sec_p)-0.8)))'
+        'V={VGS_DRV}*0.5*(1+tanh(18*(V(sec_n)-V(v_rect)-0.06)))'
       );
       asc.flag(864, 752, 'gsr3');
       asc.wirePath([[864, 752], bgsr3.pos]);
@@ -796,7 +796,7 @@ export function generateDcDcLtspiceAsc(
         864,
         992,
         'B_GSR4',
-        'V={VGS_DRV}*0.5*(1+tanh(40*(V(sec_p)-V(sec_n)-0.8)))'
+        'V={VGS_DRV}*0.5*(1+tanh(18*(-V(sec_n)-0.06)))'
       );
       asc.flag(864, 976, 'gsr4');
       asc.wirePath([[864, 976], bgsr4.pos]);

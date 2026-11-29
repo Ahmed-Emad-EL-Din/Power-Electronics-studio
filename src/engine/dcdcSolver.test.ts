@@ -2281,8 +2281,8 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
     assert.ok(cir.includes('reltol=2m vntol=1m abstol=1e-8 gmin=1e-12 cshunt=5e-13 method=gear trtol=7'), `${preset.id} .cir enables external cshunt + gear + trtol`);
     if (preset.state.rectMode === 'sync-fet') {
       assert.ok(qsp.qschContent.includes('R_GSR1') && qsp.qschContent.includes('R_GSR2'), `${preset.id} .qsch has external series R_GSR1/2`);
-      assert.ok(qsp.qschContent.includes('tanh(4.5*('), `${preset.id} .qsch uses smooth SR gate drive tanh(4.5*(...))`);
-      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 4.7'), `${preset.id} .cir has external series R_GSR1`);
+      assert.ok(qsp.qschContent.includes('tanh(18*('), `${preset.id} .qsch uses per-device V_SD SR gate drive tanh(18*(...))`);
+      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 10'), `${preset.id} .cir has external series R_GSR1`);
     }
     assert.deepEqual(findQspiceComponentOverlaps(qsp.qschContent), [], `${preset.id} .qsch zero overlaps`);
     assert.deepEqual(findQspiceWirePinCollisions(qsp.qschContent), [], `${preset.id} .qsch zero wire-pin collisions`);
