@@ -8,6 +8,7 @@ import {
   resolveEffectiveDcDcPassives,
 } from './passiveDesignEngine';
 import {
+  dedupeSpiceSubcktBlocks,
   generateManufacturerMosfetSubckt,
   generateManufacturerRectifierSubckt,
   generatePfcBoostDiodeSubckt,
@@ -433,12 +434,11 @@ export function generateDcDcSpiceNetlist(
     `* PCMC Artificial Slope Ramp: Se=${res.Se_ramp_V_us.toFixed(3)} V/us, mc=${res.mc_slope.toFixed(2)}, Qp=${res.Qp_subharmonic.toFixed(2)}`,
     ``,
     `* Manufacturer Semiconductor .SUBCKT Models`,
-    priModel.spiceText,
-    secModel.spiceText,
+    ...dedupeSpiceSubcktBlocks([priModel.spiceText, secModel.spiceText]),
     ``,
     `* Transient Simulation & Measurements`,
     `.ic V(v_out)=${(state.Vout_V * 0.92).toFixed(2)}`,
-    `.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear`,
+    `.options reltol=1m gmin=1e-12 abstol=1e-9 cshunt=1e-13 method=gear trtol=7`,
     `.tran 0 ${tStop_us}u 0 25n`,
     `.meas TRAN Vout_avg AVG V(v_out) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,
     `.meas TRAN Vout_pp PP V(v_out) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,
@@ -602,11 +602,13 @@ export function generateAcDcSpiceNetlist(
     `R_LOAD v_dc 0 ${Rload_dc.toFixed(2)}`,
     ``,
     `* Manufacturer Semiconductor .SUBCKT Models`,
-    swModel.spiceText,
-    isTotem ? lfSyncModel.spiceText : boostDiode.spiceText,
+    ...dedupeSpiceSubcktBlocks([
+      swModel.spiceText,
+      isTotem ? lfSyncModel.spiceText : boostDiode.spiceText,
+    ]),
     ``,
     `.ic V(v_dc)=${state.Vdc_bus_V.toFixed(1)}`,
-    `.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear`,
+    `.options reltol=1m gmin=1e-12 abstol=1e-9 cshunt=1e-13 method=gear trtol=7`,
     `.tran 0 ${tStop_ms}m 0 250n`,
     `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,
     `.meas TRAN Vdc_pp PP V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,
@@ -913,17 +915,19 @@ export function generateCombinedSystemSpiceNetlist(
     `R_LOAD v_out 0 ${Rload_Ohm.toFixed(3)}`,
     ``,
     `* Deduplicated Manufacturer Semiconductor .SUBCKT Models`,
-    ...Array.from(
-      new Map<string, string>([
-        [swModel.subcktName, swModel.spiceText],
-        [isTotem ? lfSyncModel.subcktName : boostDiode.subcktName, isTotem ? lfSyncModel.spiceText : boostDiode.spiceText],
-        [priModel.subcktName, priModel.spiceText],
-        [secModel.subcktName, secModel.spiceText],
-      ]).values()
+    ...dedupeSpiceSubcktBlocks(
+      Array.from(
+        new Map<string, string>([
+          [swModel.subcktName, swModel.spiceText],
+          [isTotem ? lfSyncModel.subcktName : boostDiode.subcktName, isTotem ? lfSyncModel.spiceText : boostDiode.spiceText],
+          [priModel.subcktName, priModel.spiceText],
+          [secModel.subcktName, secModel.spiceText],
+        ]).values()
+      )
     ),
     ``,
     `.ic V(v_dc)=${acdcState.Vdc_bus_V.toFixed(1)} V(v_out)=${(dcdcState.Vout_V * 0.94).toFixed(2)}`,
-    `.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear`,
+    `.options reltol=1m gmin=1e-12 abstol=1e-9 cshunt=1e-13 method=gear trtol=7`,
     `.tran 0 ${tStop_ms}m 0 100n`,
     `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,
     `.meas TRAN Vout_avg AVG V(v_out) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,

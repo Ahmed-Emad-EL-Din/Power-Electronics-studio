@@ -24,6 +24,7 @@ import {
   resolveEffectiveDcDcPassives,
 } from './passiveDesignEngine';
 import {
+  dedupeSpiceSubcktBlocks,
   generateManufacturerMosfetSubckt,
   generateManufacturerRectifierSubckt,
   generatePfcBoostDiodeSubckt,
@@ -1922,7 +1923,7 @@ function buildDcDcQsch(
       1
     ),
     directiveText(11000, -2060, `.ic V(v_out)={VOUT_REF*0.98} V(comp_node)={D_INIT*4.0}`, 1),
-    directiveText(11000, -2380, '.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear', 1),
+    directiveText(11000, -2380, '.options reltol=1m gmin=1e-12 abstol=1e-9 cshunt=1e-13 method=gear trtol=7', 1),
     directiveText(11000, -2700, `.tran 0 ${tStop_us}u 0 ${maxStep}`, 1),
     directiveText(
       11000,
@@ -2117,7 +2118,7 @@ function buildDcDcCblockQsch(
       1
     ),
     directiveText(3800, -1840, `.ic V(v_out)={VOUT_REF*0.98}`, 1),
-    directiveText(3800, -2160, '.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear', 1),
+    directiveText(3800, -2160, '.options reltol=1m gmin=1e-12 abstol=1e-9 cshunt=1e-13 method=gear trtol=7', 1),
     directiveText(3800, -2480, `.tran 0 ${tStop_us}u 0 ${maxStep}`, 1),
     directiveText(
       3800,
@@ -2618,7 +2619,7 @@ function buildAcDcQsch(
       1
     ),
     directiveText(6200, -1740, `.ic V(v_dc)=${state.Vdc_bus_V.toFixed(1)}`, 1),
-    directiveText(6200, -2060, '.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear', 1),
+    directiveText(6200, -2060, '.options reltol=1m gmin=1e-12 abstol=1e-9 cshunt=1e-13 method=gear trtol=7', 1),
     directiveText(6200, -2380, `.tran 0 ${tStop_ms}m 0 250n`, 1),
     directiveText(6200, -2700, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`, 1),
     directiveText(
@@ -2748,7 +2749,7 @@ function buildAcDcCblockQsch(
       1
     ),
     directiveText(1200, -1740, `.ic V(v_dc)=${state.Vdc_bus_V.toFixed(1)}`, 1),
-    directiveText(1200, -2060, '.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear', 1),
+    directiveText(1200, -2060, '.options reltol=1m gmin=1e-12 abstol=1e-9 cshunt=1e-13 method=gear trtol=7', 1),
     directiveText(1200, -2380, `.tran 0 ${tStop_ms}m 0 250n`, 1),
     directiveText(1200, -2700, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`, 1),
     directiveText(
@@ -2928,9 +2929,9 @@ export function generateDcDcQspiceBundle(
       `* Primary: ${priModel.manufacturer} ${res.priDevice.id} (.SUBCKT ${priModel.subcktName})`,
       `* Secondary: ${secModel.manufacturer} ${res.secDevice.id} (.SUBCKT ${secModel.subcktName})`,
       ``,
-      priModel.spiceText,
-      ``,
-      secModel.spiceText,
+      ...dedupeSpiceSubcktBlocks([priModel.spiceText, secModel.spiceText]).flatMap((txt, idx) =>
+        idx === 0 ? [txt] : [``, txt]
+      ),
       ...(hasPriDiodeClamp
         ? [``, `.MODEL D_CLMP_FAST D(Is=1e-10 N=1.2 Rs=0.05 Cjo=80p tt=15n BV=1200)`]
         : []),
@@ -3062,9 +3063,10 @@ export function generateAcDcQspiceBundle(
         ? `* LF Return   : ${lfSyncModel.manufacturer} ${lfSyncModel.mpn} (.SUBCKT ${lfSyncModel.subcktName})`
         : `* Boost Diode : ${boostDiode.manufacturer} ${boostDiode.mpn} (.SUBCKT ${boostDiode.subcktName})`,
       ``,
-      swModel.spiceText,
-      ``,
-      isTotemPole && lfSyncModel ? lfSyncModel.spiceText : boostDiode.spiceText,
+      ...dedupeSpiceSubcktBlocks([
+        swModel.spiceText,
+        isTotemPole && lfSyncModel ? lfSyncModel.spiceText : boostDiode.spiceText,
+      ]).flatMap((txt, idx) => (idx === 0 ? [txt] : [``, txt])),
       ``,
     ].join('\n')
   );
@@ -3295,15 +3297,17 @@ export function generateCombinedSystemQspiceBundle(
 
   const hasPriDiodeClamp = !dcdcRes.isLLC && dcdcState.clampVariant === 'pri-diode-clamp';
   const hasSecRcdClamp = isSecRcdClampActive(dcdcState);
-  const uniqueSubckts = Array.from(
-    new Map<string, string>([
-      [swModel.subcktName, swModel.spiceText],
-      isTotemPole && lfSyncModel
-        ? [lfSyncModel.subcktName, lfSyncModel.spiceText]
-        : [boostDiode.subcktName, boostDiode.spiceText],
-      [priModel.subcktName, priModel.spiceText],
-      [secModel.subcktName, secModel.spiceText],
-    ]).values()
+  const uniqueSubckts = dedupeSpiceSubcktBlocks(
+    Array.from(
+      new Map<string, string>([
+        [swModel.subcktName, swModel.spiceText],
+        isTotemPole && lfSyncModel
+          ? [lfSyncModel.subcktName, lfSyncModel.spiceText]
+          : [boostDiode.subcktName, boostDiode.spiceText],
+        [priModel.subcktName, priModel.spiceText],
+        [secModel.subcktName, secModel.spiceText],
+      ]).values()
+    )
   );
   const libContent = toCrlf(
     [
@@ -3472,7 +3476,7 @@ export function generateCombinedSystemQspiceBundle(
         `.ic V(v_dc)=${acdcState.Vdc_bus_V.toFixed(1)} V(v_out)=${(dcdcState.Vout_V * 0.98).toFixed(2)} V(comp_node)={D_INIT*4.0}`,
         1
       ),
-      directiveText(10000, dirTopY - 1280, '.options reltol=1m gmin=1e-10 abstol=1e-9 cshunt=1e-14 method=gear', 1),
+      directiveText(10000, dirTopY - 1280, '.options reltol=1m gmin=1e-12 abstol=1e-9 cshunt=1e-13 method=gear trtol=7', 1),
       directiveText(
         10000,
         dirTopY - 1600,

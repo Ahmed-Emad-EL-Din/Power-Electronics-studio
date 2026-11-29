@@ -8,6 +8,7 @@ import {
   SEMICONDUCTOR_DATABASE,
 } from '../data/databases';
 import {
+  dedupeSpiceSubcktBlocks,
   generateManufacturerMosfetSubckt,
   generateManufacturerRectifierSubckt,
   generatePfcBoostDiodeSubckt,
@@ -1255,7 +1256,7 @@ test('Manufacturer SPICE .SUBCKT library covers all 22 catalog devices and binds
       `Missing SPICE MOSFET model for ${dev.id}`
     );
     assert.ok(
-      mos.spiceText.includes('L_D d '),
+      mos.spiceText.includes('L_D d ') || mos.spiceText.includes('Ld '),
       `Missing drain package inductance for ${dev.id}`
     );
     assert.ok(mos.spiceText.includes('.ENDS'), `Missing .ENDS for ${dev.id}`);
@@ -2152,12 +2153,16 @@ test('Official Infineon L0 SPICE models, 25C Rds(on) calibration, 4-pin Kelvin w
   assert.equal(imzModel.compat3PinSubcktName, 'IMZA65R027M1H_3PIN');
   assert.ok(imzModel.spiceText.includes('.SUBCKT IMZA65R027M1H d g s s_k'));
   assert.ok(imzModel.spiceText.includes('.SUBCKT IMZA65R027M1H_3PIN d g s'));
-  assert.ok(imzModel.spiceText.includes('IMZA65R027M1H_TECH_L0'));
+  assert.ok(imzModel.spiceText.includes('.SUBCKT  tech_sicmos_L0'));
+  assert.ok(imzModel.spiceText.includes('.SUBCKT IMZA65R027M1H_L0 drain gate source source_k'));
 
   const imbModel = generateManufacturerMosfetSubckt(imbDev, 2);
   assert.equal(imbModel.hasKelvinPin, true);
   assert.equal(imbModel.subcktName, 'IMBG65R022M1H_X2');
   assert.ok(imbModel.spiceText.includes('.SUBCKT IMBG65R022M1H_X2 d g s s_k'));
+  assert.ok(imbModel.spiceText.includes('.SUBCKT IMBG65R022M1H_L0 drain gate source source_k'));
+  assert.ok(imbModel.spiceText.includes('X_P1 d g s s_k IMBG65R022M1H_L0'));
+  assert.ok(imbModel.spiceText.includes('X_P2 d g s s_k IMBG65R022M1H_L0'));
   assert.ok(imbModel.spiceText.includes('x2 parallel'));
 
   const ippModel = generateManufacturerMosfetSubckt(ippDev, 2);
@@ -2165,8 +2170,9 @@ test('Official Infineon L0 SPICE models, 25C Rds(on) calibration, 4-pin Kelvin w
   assert.equal(ippModel.pinOrder, 'd g s');
   assert.equal(ippDev.Rg_int_Ohm, 2.3);
   assert.ok(ippModel.spiceText.includes('.SUBCKT IPP110N20N3_X2 d g s'));
+  assert.ok(ippModel.spiceText.includes('.SUBCKT IPP110N20N3_L0 drain gate source'));
   assert.ok(ippModel.spiceText.includes('DMOS') && ippModel.spiceText.includes('MVDR'));
-  assert.ok(ippModel.spiceText.includes('X_P1') && ippModel.spiceText.includes('X_P2'));
+  assert.ok(ippModel.spiceText.includes('X_P1 d g s IPP110N20N3_L0') && ippModel.spiceText.includes('X_P2 d g s IPP110N20N3_L0'));
 
   // 2. Generic SPICE3 Level=3 MOSFETs have accurate 25C Rds(on) and non-zero Cgd without VDMOS
   const c3mDev = SEMICONDUCTOR_DATABASE.find((d) => d.id === 'C3M0040120K')!;
@@ -2229,37 +2235,50 @@ test('Official Infineon L0 SPICE models, 25C Rds(on) calibration, 4-pin Kelvin w
   assert.deepEqual(findQspiceUnnamedWireNets(combB.qschContent), []);
 });
 
-test('QSPICE transient convergence hardening: smooth passive Cgd, damped Kelvin/package inductors, series gate resistors, and Gear/cshunt options', () => {
+test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with deduplication & external QSPICE convergence hardening', () => {
   const imzDev = SEMICONDUCTOR_DATABASE.find((d) => d.id === 'IMZA65R027M1H')!;
   const imbDev = SEMICONDUCTOR_DATABASE.find((d) => d.id === 'IMBG65R022M1H')!;
   const ippDev = SEMICONDUCTOR_DATABASE.find((d) => d.id === 'IPP110N20N3')!;
 
-  for (const dev of [imzDev, imbDev, ippDev]) {
+  for (const dev of [imzDev, imbDev]) {
     const m = generateManufacturerMosfetSubckt(dev, 1);
-    assert.ok(!m.spiceText.includes('Maux'), `${dev.id} must not use discontinuous Maux switches`);
-    assert.ok(!m.spiceText.includes('Eaux'), `${dev.id} must not use Eaux Cgd switches`);
-    assert.ok(m.spiceText.includes('C_GDMIN') && m.spiceText.includes('C_GDOX') && m.spiceText.includes('D_GD'), `${dev.id} uses smooth C_GDMIN/C_GDOX/D_GD network`);
-    assert.ok(!m.spiceText.includes('500G') && !m.spiceText.includes('3G'), `${dev.id} avoids sub-gmin GOhm resistors`);
-    if (dev.kelvinSource) {
-      assert.ok(m.spiceText.includes('R_SSKCON sk1 ss 1.0'), `${dev.id} damps L_SSK across sk1..ss`);
-    } else {
-      assert.ok(m.spiceText.includes('R_GG g g1') && m.spiceText.includes('R_DD d d1') && m.spiceText.includes('R_SS s s1'), `${dev.id} damps package bondwire inductances`);
-    }
+    assert.ok(m.spiceText.includes('.SUBCKT  tech_sicmos_L0  dd  g  s   PARAMS:'), `${dev.id} keeps verbatim tech_sicmos_L0`);
+    assert.ok(m.spiceText.includes('Maux   g2      c    a    a   sw'), `${dev.id} keeps verbatim Maux`);
+    assert.ok(m.spiceText.includes('Eaux   c       a    d2    g2   {Eaux}'), `${dev.id} keeps verbatim Eaux`);
+    assert.ok(m.spiceText.includes('.PARAM RDIBL1=500G RDIBL2=3G'), `${dev.id} keeps verbatim RDIBL1/RDIBL2`);
+    assert.ok(m.spiceText.includes('Rsskcon source_k sk1  1.0'), `${dev.id} keeps verbatim Rsskcon`);
+    assert.ok(!m.spiceText.includes('C_GDMIN'), `${dev.id} must not replace manufacturer Cgd network`);
   }
+
+  const ipp = generateManufacturerMosfetSubckt(ippDev, 1);
+  assert.ok(ipp.spiceText.includes('.SUBCKT IPP110N20N3_L0 drain gate source'), 'IPP110N20N3 keeps verbatim L0 subckt');
+  assert.ok(ipp.spiceText.includes('.MODEL DMOS NMOS ( KP=330.6  VTO=3.9  THETA=0  VMAX=1.5e5  ETA=0.004  LEVEL=3)'));
+  assert.ok(ipp.spiceText.includes('Maux      g2   c    a    a   sw'));
+  assert.ok(ipp.spiceText.includes('Cox       b    d2   0.8n'));
+  assert.ok(!ipp.spiceText.includes('C_GDMIN'), 'IPP110N20N3 must not replace manufacturer Cgd network');
+
+  // Shared tech_sicmos_L0 is deduplicated cleanly when primary and secondary both use CoolSiC 650V
+  const deduped = dedupeSpiceSubcktBlocks([
+    generateManufacturerMosfetSubckt(imzDev, 1).spiceText,
+    generateManufacturerMosfetSubckt(imbDev, 1).spiceText,
+  ]).join('\n');
+  assert.equal(deduped.match(/\.SUBCKT\s+tech_sicmos_L0\b/g)?.length, 1);
+  assert.ok(deduped.includes('.SUBCKT IMZA65R027M1H_L0'));
+  assert.ok(deduped.includes('.SUBCKT IMBG65R022M1H_L0'));
 
   for (const preset of DCDC_PRESETS) {
     const res = solveDcDcDesign(preset.state);
     const qsp = generateDcDcQspiceBundle(preset.state, res);
     const cir = generateDcDcSpiceNetlist(preset.state, res);
 
-    assert.ok(qsp.qschContent.includes('R_G1') && qsp.qschContent.includes('R_G2'), `${preset.id} .qsch has series R_G1/R_G2`);
-    assert.ok(qsp.cblockQschContent.includes('R_G1') && qsp.cblockQschContent.includes('R_G2'), `${preset.id} _cblock.qsch has series R_G1/R_G2`);
-    assert.ok(qsp.qschContent.includes('cshunt=1e-14 method=gear'), `${preset.id} .qsch enables cshunt + gear`);
-    assert.ok(cir.includes('R_G1 g_q1_drv g_q1 3.3'), `${preset.id} .cir has series R_G1`);
-    assert.ok(cir.includes('cshunt=1e-14 method=gear'), `${preset.id} .cir enables cshunt + gear`);
+    assert.ok(qsp.qschContent.includes('R_G1') && qsp.qschContent.includes('R_G2'), `${preset.id} .qsch has external series R_G1/R_G2`);
+    assert.ok(qsp.cblockQschContent.includes('R_G1') && qsp.cblockQschContent.includes('R_G2'), `${preset.id} _cblock.qsch has external series R_G1/R_G2`);
+    assert.ok(qsp.qschContent.includes('cshunt=1e-13 method=gear trtol=7'), `${preset.id} .qsch enables external cshunt + gear + trtol`);
+    assert.ok(cir.includes('R_G1 g_q1_drv g_q1 3.3'), `${preset.id} .cir has external series R_G1`);
+    assert.ok(cir.includes('cshunt=1e-13 method=gear trtol=7'), `${preset.id} .cir enables external cshunt + gear + trtol`);
     if (preset.state.rectMode === 'sync-fet') {
-      assert.ok(qsp.qschContent.includes('R_GSR1') && qsp.qschContent.includes('R_GSR2'), `${preset.id} .qsch has series R_GSR1/2`);
-      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 2.2'), `${preset.id} .cir has series R_GSR1`);
+      assert.ok(qsp.qschContent.includes('R_GSR1') && qsp.qschContent.includes('R_GSR2'), `${preset.id} .qsch has external series R_GSR1/2`);
+      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 2.2'), `${preset.id} .cir has external series R_GSR1`);
     }
     assert.deepEqual(findQspiceComponentOverlaps(qsp.qschContent), [], `${preset.id} .qsch zero overlaps`);
     assert.deepEqual(findQspiceWirePinCollisions(qsp.qschContent), [], `${preset.id} .qsch zero wire-pin collisions`);

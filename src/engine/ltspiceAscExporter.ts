@@ -18,6 +18,7 @@ import { AcDcResults } from './acdcEngine';
 import { DcDcResults } from './dcdcEngine';
 import { expandHybridCapBankForSpice, getDefaultHybridCapBank } from './passiveDesignEngine';
 import {
+  dedupeSpiceSubcktBlocks,
   generateManufacturerMosfetSubckt,
   generateManufacturerRectifierSubckt,
   generatePfcBoostDiodeSubckt,
@@ -944,8 +945,9 @@ export function generateDcDcLtspiceAsc(
   // --------------------------------------------------------------------------
   // ZONE 6B: EMBEDDED MANUFACTURER SPICE .SUBCKT MODELS (ZERO MISSING LIBS)
   // --------------------------------------------------------------------------
-  asc.placeSpiceBlock(80, 1280, priModel.spiceText, 24);
-  asc.placeSpiceBlock(1440, 1280, secModel.spiceText, 24);
+  const [dcPriText, dcSecText] = dedupeSpiceSubcktBlocks([priModel.spiceText, secModel.spiceText]);
+  if (dcPriText) asc.placeSpiceBlock(80, 1280, dcPriText, 24);
+  if (dcSecText) asc.placeSpiceBlock(1440, 1280, dcSecText, 24);
 
   return asc.build();
 }
@@ -1167,8 +1169,9 @@ export function generateAcDcLtspiceAsc(
   asc.comment(X_DIR, 952, `Switch: ${swModel.manufacturer} ${res.sw.id} | Diode: ${boostDiode.manufacturer} ${boostDiode.mpn}`);
 
   // 5C. Manufacturer .SUBCKT SPICE Models
-  asc.placeSpiceBlock(80, 1168, swModel.spiceText, 24);
-  asc.placeSpiceBlock(1360, 1168, boostDiode.spiceText, 24);
+  const [acSwText, acDioText] = dedupeSpiceSubcktBlocks([swModel.spiceText, boostDiode.spiceText]);
+  if (acSwText) asc.placeSpiceBlock(80, 1168, acSwText, 24);
+  if (acDioText) asc.placeSpiceBlock(1360, 1168, acDioText, 24);
 
   return asc.build();
 }
@@ -1387,13 +1390,15 @@ export function generateCombinedSystemLtspiceAsc(
   }
 
   // Deduplicated Manufacturer .SUBCKT Blocks
-  const subckts = Array.from(
-    new Map<string, string>([
-      [swModel.subcktName, swModel.spiceText],
-      [boostDiode.subcktName, boostDiode.spiceText],
-      [priModel.subcktName, priModel.spiceText],
-      [secModel.subcktName, secModel.spiceText],
-    ]).values()
+  const subckts = dedupeSpiceSubcktBlocks(
+    Array.from(
+      new Map<string, string>([
+        [swModel.subcktName, swModel.spiceText],
+        [boostDiode.subcktName, boostDiode.spiceText],
+        [priModel.subcktName, priModel.spiceText],
+        [secModel.subcktName, secModel.spiceText],
+      ]).values()
+    )
   );
   asc.graphicRect(64, Y_DIR + 304, 2864, Y_DIR + 760);
   asc.comment(80, Y_DIR + 316, '8. MANUFACTURER SPICE .SUBCKT MODELS (DEDUPLICATED)');

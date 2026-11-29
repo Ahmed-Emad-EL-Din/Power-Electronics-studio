@@ -193,85 +193,182 @@ export function sanitizeSpiceIdentifier(id: string): string {
 }
 
 /**
- * Exact Infineon CoolSiC Gen1 650V Level-0 SPICE model (from IFX_CoolSiC_Gen1_650V.lib),
- * exposing the true 4-pin Kelvin source interface `.SUBCKT <MPN> d g s s_k` plus a
- * 3-pin symbol wrapper `.SUBCKT <MPN>_3PIN d g s`.
+ * Deduplicates `.SUBCKT <NAME> ... .ENDS` blocks across multiple SPICE model strings
+ * (e.g. shared `tech_sicmos_L0` or `IPP110N20N3_L0` when both primary and secondary
+ * reference manufacturer Level-0 subcircuits in the same `.lib`, `.cir`, or `.asc`).
+ */
+export function dedupeSpiceSubcktBlocks(texts: string[]): string[] {
+  const seenSubckts = new Set<string>();
+  return texts.map((text) => {
+    const out: string[] = [];
+    const lines = text.split('\n');
+    let skipping = false;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      const subMatch = /^\.SUBCKT\s+([A-Za-z0-9_.$:-]+)/i.exec(trimmed);
+      if (subMatch && !skipping) {
+        const nameKey = subMatch[1].toUpperCase();
+        if (seenSubckts.has(nameKey)) {
+          skipping = true;
+          continue;
+        }
+        seenSubckts.add(nameKey);
+      }
+      if (skipping) {
+        if (/^\.ENDS\b/i.test(trimmed)) {
+          skipping = false;
+        }
+        continue;
+      }
+      out.push(line);
+    }
+    return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }).filter((t) => t.length > 0);
+}
+
+/**
+ * Exact unmodified Infineon CoolSiC Gen1 650V Level-0 SPICE technology subcircuit
+ * verbatim from `IFX_CoolSiC_Gen1_650V.lib`.
+ */
+const IFX_TECH_SICMOS_L0_VERBATIM = [
+  `.SUBCKT  tech_sicmos_L0  dd  g  s   PARAMS:  Rs=1 Rg=1 fpar128=1 fpar129=1 fpar127=1`,
+  `.PARAM fpar130={fpar128*fpar127/8.15}`,
+  `.PARAM fpar131={fpar129*fpar127/8.15}`,
+  `.PARAM Rd={15.3m/fpar130} Rd_TC1=-0.5m Rd_TC2=30.0u Rx=1m`,
+  `.PARAM DMOS_Vth=7.5 DMOS_KP={fpar130*25.1} DMOS_THETA=0 DMOS_VMAX=1.5e5 DMOS_ETA=0`,
+  `.PARAM DMOS_GAMMA=0 DMOS_IS={fpar130*1E-38} DMOS_T_ABS=150 DMOS_RS=0 DMOS_RB={0.01/fpar130}`,
+  `.PARAM MVDR_KP={fpar130*245} MVDR_Vth=-1 MVDR_LAMBDA=0.5`,
+  `.PARAM Cds1={fpar131*48p} Cox={fpar131*0.5n} Cgs={fpar131*2.1n}`,
+  `.PARAM sw_Vth=0.0 sw_KP=10`,
+  `.PARAM Dbt_BV=715 Dbt_M=0.53 Dbt_CJO={fpar131*2.31n} Dbt_VJ=2.4 Dbt_IS=1E-20 Dbt_N=20 Dbt_T_ABS=27`,
+  `.PARAM DGD_M=0.6 DGD_CJO={fpar131*0.5n} DGD_VJ=1.2 DGD_IS=1E-20 DGD_T_ABS=27`,
+  `.PARAM Eaux=1 Eaux2=-1`,
+  `.PARAM RDIBL1=500G RDIBL2=3G Rconv1=1Meg Rconv2=10Meg`,
+  `.MODEL DMOS  NMOS(GAMMA={DMOS_GAMMA}  IS={DMOS_IS}  T_ABS={DMOS_T_ABS}  RS={DMOS_RS}  RB={DMOS_RB}  KP={DMOS_KP}  VTO={DMOS_Vth}`,
+  `+ THETA={DMOS_THETA}  VMAX={DMOS_VMAX}  ETA={DMOS_ETA}  LEVEL=3)`,
+  `.MODEL MVDR  NMOS(KP={MVDR_KP}  VTO={MVDR_Vth}  LAMBDA={MVDR_LAMBDA}   LEVEL=1)`,
+  `.MODEL sw    NMOS(VTO={sw_Vth}  KP={sw_KP}   LEVEL=1)`,
+  `.MODEL Dbt   D(IS={Dbt_IS}  BV={Dbt_BV}   M={Dbt_M}  CJO={Dbt_CJO}  VJ={Dbt_VJ}  N={Dbt_N}  T_ABS={Dbt_T_ABS}  LEVEL=1)`,
+  `.MODEL DGD   D(IS={DGD_IS}  M={DGD_M}   CJO={DGD_CJO}   VJ={DGD_VJ}  T_ABS={DGD_T_ABS}  LEVEL=1)`,
+  `Rs     s       s2   {Rs}`,
+  `Rg     g       g2   {Rg}`,
+  `Rd     d2      d1a  {Rd}   TC1={Rd_TC1}  TC2={Rd_TC2}`,
+  `M1     d2      g3   s2   s2   DMOS    L={1u}   W={1u}`,
+  `Mr     dd      d2a  d1a  d1a  MVDR    L={1u}   W={1u}`,
+  `Rx     d2a     d1a  {Rx}`,
+  `Cds1   s2      d2   {Cds1}`,
+  `Dbd    s2      d2   Dbt`,
+  `Maux   g2      c    a    a   sw`,
+  `Maux2  b       d    g2    g2   sw`,
+  `Eaux   c       a    d2    g2   {Eaux}`,
+  `Eaux2  d       g2   d2    g2   {Eaux2}`,
+  `Cox    b       d2   {Cox}`,
+  `Rpar   b       d2   {Rconv1}`,
+  `Dgd    a       d2   DGD`,
+  `Rpar2  d2      a    {Rconv2}`,
+  `Cgs    g2      s2   {Cgs}`,
+  `RDIBL1 d2      m1   {RDIBL1}`,
+  `RDIBL2 m1      s2   {RDIBL2}`,
+  `Einv   m2      s2   m1   s2   {-1}`,
+  `Edibl  g3      s2   g2   m2   {1}`,
+  `.ENDS`,
+].join('\n');
+
+const IFX_COOLSIC_650V_L0_VERBATIM: Record<'IMZA65R027M1H' | 'IMBG65R022M1H', string> = {
+  IMZA65R027M1H: [
+    `.SUBCKT IMZA65R027M1H_L0 drain gate source source_k  PARAMS:  Ls=2.16E-09 Ld=2.33E-09 Lg=7.35E-09 Lssk=4.59E-09`,
+    `.PARAM fpar128=1.00E+00 fpar129=1.00E+00 Rs=9.65E-04 Rg=4.53E-02 Rssk=3.60E-02 fpar127=8.148`,
+    `Ld     drain    dd   {Ld}`,
+    `Lg     gate     g    {Lg}`,
+    `Ls     source   s    {Ls}`,
+    `Rd     drain    dd   1.0`,
+    `Rg     gate     g    1.0`,
+    `Rs     source   s    1.0`,
+    `Rssk    source_k sk1  {Rssk}`,
+    `Lssk    sk1      s    {Lssk}`,
+    `Rsskcon source_k sk1  1.0`,
+    `X1  dd  g  s  tech_sicmos_L0  PARAMS: Rs={Rs} Rg={Rg} fpar128={fpar128} fpar129={fpar129} fpar127={fpar127}`,
+    `.ENDS IMZA65R027M1H_L0`,
+  ].join('\n'),
+  IMBG65R022M1H: [
+    `.SUBCKT IMBG65R022M1H_L0 drain gate source source_k  PARAMS:  Ls=2.64E-09 Ld=1.78E-10 Lg=9.08E-09 Lssk=4.72E-09`,
+    `.PARAM fpar128=1.14E+00 fpar129=1.00E+00 Rs=9.11E-04 Rg=4.66E-02 Rssk=3.30E-02 fpar127=8.747`,
+    `Ld     drain    dd   {Ld}`,
+    `Lg     gate     g    {Lg}`,
+    `Ls     source   s    {Ls}`,
+    `Rd     drain    dd   1.0`,
+    `Rg     gate     g    1.0`,
+    `Rs     source   s    1.0`,
+    `Rssk    source_k sk1  {Rssk}`,
+    `Lssk    sk1      s    {Lssk}`,
+    `Rsskcon source_k sk1  1.0`,
+    `X1  dd  g  s  tech_sicmos_L0  PARAMS: Rs={Rs} Rg={Rg} fpar128={fpar128} fpar129={fpar129} fpar127={fpar127}`,
+    `.ENDS IMBG65R022M1H_L0`,
+  ].join('\n'),
+};
+
+/**
+ * Exact unmodified Infineon OptiMOS 3 200V Level-0 SPICE model verbatim from
+ * `OptiMOS3_200V_Spice.lib` / `OptiMOS3_200V_LTSpice.lib`.
+ */
+const IFX_IPP110N20N3_L0_VERBATIM = [
+  `.SUBCKT IPP110N20N3_L0 drain gate source`,
+  `Lg     gate   g1   4n`,
+  `Ld     drain  d1   2.5n`,
+  `Ls     source s1   1.8n`,
+  `Rs     s1     s2   878u`,
+  `Rg     g1     g2   2.3`,
+  `M1     d2     g2    s2    s2    DMOS    L=1u   W=1u`,
+  `.MODEL DMOS NMOS ( KP=330.6  VTO=3.9  THETA=0  VMAX=1.5e5  ETA=0.004  LEVEL=3)`,
+  `Rd     d1a   d2    5.98m  TC=17m`,
+  `.MODEL MVDR NMOS  (KP=381.24  VTO=-1  LAMBDA=0.25)`,
+  `Mr d1 d2a d1a d1a MVDR W=1u L=1u`,
+  `Rx d2a d1a 1m`,
+  `Dbd     s2    d2    Dbt`,
+  `.MODEL     Dbt    D(BV=217  M=0.45  CJO=2.67n  VJ=0.9V)`,
+  `Rsp     s2    s3     0.65`,
+  `Dbd1    s3    d2     Dbt1`,
+  `.MODEL     Dbt1    D(BV=1000   M=0.45  CJO=5.33n  VJ=0.9V)`,
+  `Dbody   s2   21    DBODY`,
+  `.MODEL DBODY  D(IS=50.7p  N=1.12  RS=0.02u  EG=1.12  TT=120n)`,
+  `Rdiode  d1  21    1.13m  TC=3m`,
+  `.MODEL   sw    NMOS(VTO=0  KP=10   LEVEL=1)`,
+  `Maux      g2   c    a    a   sw`,
+  `Maux2     b    d    g2    g2   sw`,
+  `Eaux      c    a    d2    g2   1`,
+  `Eaux2     d    g2   d2    g2   -1`,
+  `Cox       b    d2   0.8n`,
+  `.MODEL     DGD    D(M=0.8  CJO=0.8n  VJ=0.5)`,
+  `Rpar      b    d2   1Meg`,
+  `Dgd       a    d2   DGD`,
+  `Rpar2     d2   a    10Meg`,
+  `Cgs     g2    s2    5.33n`,
+  `.ENDS IPP110N20N3_L0`,
+].join('\n');
+
+/**
+ * Exact unmodified Infineon CoolSiC Gen1 650V Level-0 SPICE model (from IFX_CoolSiC_Gen1_650V.lib),
+ * wrapped with thin studio pin/parallel wrappers `.SUBCKT <MPN> d g s s_k` and
+ * `.SUBCKT <MPN>_3PIN d g s` without altering the manufacturer subcircuit internals.
  */
 function buildInfineonCoolSiC650VL0Model(
   spec: SemiconductorSpec,
   subcktName: string,
   par: number
 ): SpiceDeviceModel {
-  const is027 = spec.id === 'IMZA65R027M1H';
-  const fpar128 = is027 ? 1.0 : 1.14;
-  const fpar129 = 1.0;
-  const baseFpar127 = is027 ? 8.148 : 8.747;
-  const fpar127 = baseFpar127 * par;
-  const fpar130 = (fpar128 * fpar127) / 8.15;
-  const fpar131 = (fpar129 * fpar127) / 8.15;
-
-  const ls = ((is027 ? 2.16e-9 : 2.64e-9) / par).toExponential(3);
-  const ld = ((is027 ? 2.33e-9 : 1.78e-10) / par).toExponential(3);
-  const lg = ((is027 ? 7.35e-9 : 9.08e-9) / par).toExponential(3);
-  const lssk = ((is027 ? 4.59e-9 : 4.72e-9) / par).toExponential(3);
-  const rs = ((is027 ? 9.65e-4 : 9.11e-4) / par).toExponential(3);
-  const rg = ((is027 ? 4.53e-2 : 4.66e-2) / par).toExponential(3);
-  const rssk = ((is027 ? 3.60e-2 : 3.30e-2) / par).toExponential(3);
-
-  const rd = (0.0153 / fpar130).toExponential(4);
-  const dmosKp = (25.1 * fpar130).toFixed(3);
-  const dmosIs = (1e-38 * fpar130).toExponential(2);
-  const dmosRb = (0.01 / fpar130).toExponential(4);
-  const mvdrKp = (245 * fpar130).toFixed(2);
-  const cds1 = (48e-12 * fpar131).toExponential(3);
-  const cgdMin = (12e-12 * fpar131).toExponential(3);
-  const cgdOx = (0.488e-9 * fpar131).toExponential(3);
-  const cgs = (2.1e-9 * fpar131).toExponential(3);
-  const dbtCjo = (2.31e-9 * fpar131).toExponential(3);
-  const dgdCjo = (0.5e-9 * fpar131).toExponential(3);
-
-  const techSubckt = `${subcktName}_TECH_L0`;
   const mfg = spec.manufacturer ?? 'Infineon';
   const pkg = spec.packageType ?? 'PG-TO247-4';
+  const baseKey = spec.id as 'IMZA65R027M1H' | 'IMBG65R022M1H';
+  const mfgSubcktName = `${baseKey}_L0`;
 
   const lines = [
-    `* Manufacturer SPICE L0 Model: ${mfg} ${spec.id} (IFX_CoolSiC_Gen1_650V.lib, smooth Cgd)`,
+    `* Official Manufacturer SPICE L0 Model: ${mfg} ${spec.id} (IFX_CoolSiC_Gen1_650V.lib, unmodified)`,
     `* Package: ${pkg} (4-pin Kelvin Source: d g s s_k, ${spec.Vds_max_V}V, ${spec.Rds_on_25C_mOhm}mOhm @ 25C${par > 1 ? ` x${par} parallel` : ''})`,
     `* Datasheet Ref: ${spec.datasheetSummary ?? spec.name}`,
-    `.SUBCKT ${techSubckt} dd g s`,
-    `.MODEL ${techSubckt}_DMOS NMOS(GAMMA=0 IS=${dmosIs} RS=0 RB=${dmosRb} KP=${dmosKp} VTO=7.5 THETA=0 VMAX=1.5e5 ETA=0 LEVEL=3)`,
-    `.MODEL ${techSubckt}_MVDR NMOS(KP=${mvdrKp} VTO=-1 LAMBDA=0.5 LEVEL=1)`,
-    `.MODEL ${techSubckt}_DBT D(IS=1E-20 BV=715 M=0.53 CJO=${dbtCjo} VJ=2.4 N=20 LEVEL=1)`,
-    `.MODEL ${techSubckt}_DGD D(IS=1E-20 M=0.6 CJO=${dgdCjo} VJ=1.2 LEVEL=1)`,
-    `Rs s s2 ${rs}`,
-    `Rg g g2 ${rg}`,
-    `Rd d2 d1a ${rd} TC1=-0.5m TC2=30.0u`,
-    `M1 d2 g3 s2 s2 ${techSubckt}_DMOS L=1u W=1u`,
-    `Mr dd d2a d1a d1a ${techSubckt}_MVDR L=1u W=1u`,
-    `Rx d2a d1a 1m`,
-    `Cds1 s2 d2 ${cds1}`,
-    `Dbd s2 d2 ${techSubckt}_DBT`,
-    `C_GDMIN d2 g2 ${cgdMin}`,
-    `C_GDOX g2 gd_mid ${cgdOx}`,
-    `D_GD gd_mid d2 ${techSubckt}_DGD`,
-    `R_GDOX gd_mid d2 100Meg`,
-    `Cgs g2 s2 ${cgs}`,
-    `RDIBL1 d2 m1 500Meg`,
-    `RDIBL2 m1 s2 3Meg`,
-    `Einv m2 s2 m1 s2 -1`,
-    `Edibl g3 s2 g2 m2 1`,
-    `.ENDS ${techSubckt}`,
+    IFX_TECH_SICMOS_L0_VERBATIM,
+    IFX_COOLSIC_650V_L0_VERBATIM[baseKey],
     `.SUBCKT ${subcktName} d g s s_k`,
-    `L_D d dd ${ld}`,
-    `L_G g gg ${lg}`,
-    `L_S s ss ${ls}`,
-    `R_DD d dd 1.0`,
-    `R_GG g gg 1.0`,
-    `R_SS s ss 1.0`,
-    `R_SSK s_k sk1 ${rssk}`,
-    `L_SSK sk1 ss ${lssk}`,
-    `R_SSKCON sk1 ss 1.0`,
-    `X1 dd gg ss ${techSubckt}`,
+    ...Array.from({ length: par }, (_, i) => `X_P${i + 1} d g s s_k ${mfgSubcktName}`),
     `.ENDS ${subcktName}`,
     `* 3-pin schematic symbol compatibility wrapper (ties Kelvin s_k to power s)`,
     `.SUBCKT ${subcktName}_3PIN d g s`,
@@ -293,8 +390,9 @@ function buildInfineonCoolSiC650VL0Model(
 }
 
 /**
- * Exact Infineon OptiMOS 3 200V Level-0 SPICE model (from OptiMOS3_200V_Spice.lib /
- * OptiMOS3_200V_LTSpice.lib), 3-pin TO-220-3 package `.SUBCKT <MPN> d g s`.
+ * Exact unmodified Infineon OptiMOS 3 200V Level-0 SPICE model (from OptiMOS3_200V_Spice.lib /
+ * OptiMOS3_200V_LTSpice.lib), wrapped with `.SUBCKT <MPN> d g s` without altering
+ * the manufacturer subcircuit internals.
  */
 function buildInfineonOptiMOS3200VL0Model(
   spec: SemiconductorSpec,
@@ -303,51 +401,16 @@ function buildInfineonOptiMOS3200VL0Model(
 ): SpiceDeviceModel {
   const mfg = spec.manufacturer ?? 'Infineon';
   const pkg = spec.packageType ?? 'TO-220-3';
-  const dieSubckt = par > 1 ? `${subcktName}_DIE` : subcktName;
 
   const lines = [
-    `* Manufacturer SPICE L0 Model: ${mfg} ${spec.id} (OptiMOS3_200V_Spice.lib, smooth Cgd)`,
+    `* Official Manufacturer SPICE L0 Model: ${mfg} ${spec.id} (OptiMOS3_200V_Spice.lib, unmodified)`,
     `* Package: ${pkg} (3-pin: d g s, ${spec.Vds_max_V}V, ${spec.Rds_on_25C_mOhm}mOhm max @ 25C${par > 1 ? ` x${par} parallel` : ''})`,
     `* Datasheet Ref: ${spec.datasheetSummary ?? spec.name}`,
-    `.SUBCKT ${dieSubckt} d g s`,
-    `L_G g g1 4n`,
-    `R_GG g g1 5`,
-    `L_D d d1 2.5n`,
-    `R_DD d d1 5`,
-    `L_S s s1 1.8n`,
-    `R_SS s s1 5`,
-    `R_S s1 s2 878u`,
-    `R_G g1 g2 2.3`,
-    `M1 d2 g2 s2 s2 ${dieSubckt}_DMOS L=1u W=1u`,
-    `.MODEL ${dieSubckt}_DMOS NMOS(KP=330.6 VTO=3.9 THETA=0 VMAX=1.5e5 ETA=0.004 IS=1e-38 LEVEL=3)`,
-    `Rd d1a d2 5.98m TC1=17m`,
-    `.MODEL ${dieSubckt}_MVDR NMOS(KP=381.24 VTO=-1 LAMBDA=0.25 LEVEL=1)`,
-    `Mr d1 d2a d1a d1a ${dieSubckt}_MVDR W=1u L=1u`,
-    `Rx d2a d1a 1m`,
-    `D_BODY s2 d2 ${dieSubckt}_DBT`,
-    `.MODEL ${dieSubckt}_DBT D(BV=217 M=0.45 CJO=2.67n VJ=0.9)`,
-    `Rsp s2 s3 0.65`,
-    `Dbd1 s3 d2 ${dieSubckt}_DBT1`,
-    `.MODEL ${dieSubckt}_DBT1 D(BV=1000 M=0.45 CJO=5.33n VJ=0.9)`,
-    `Dbody2 s2 21 ${dieSubckt}_DBODY`,
-    `.MODEL ${dieSubckt}_DBODY D(IS=50.7p N=1.12 RS=1m EG=1.12 TT=120n)`,
-    `Rdiode d1 21 1.13m TC1=3m`,
-    `.MODEL ${dieSubckt}_DGD D(IS=1e-18 M=0.8 CJO=0.8n VJ=0.5)`,
-    `C_GDMIN d2 g2 8p`,
-    `C_GDOX g2 gd_mid 792p`,
-    `D_GD gd_mid d2 ${dieSubckt}_DGD`,
-    `R_GDOX gd_mid d2 100Meg`,
-    `Cgs g2 s2 5.33n`,
-    `.ENDS ${dieSubckt}`,
+    IFX_IPP110N20N3_L0_VERBATIM,
+    `.SUBCKT ${subcktName} d g s`,
+    ...Array.from({ length: par }, (_, i) => `X_P${i + 1} d g s IPP110N20N3_L0`),
+    `.ENDS ${subcktName}`,
   ];
-
-  if (par > 1) {
-    lines.push(`.SUBCKT ${subcktName} d g s`);
-    for (let i = 1; i <= par; i++) {
-      lines.push(`X_P${i} d g s ${dieSubckt}`);
-    }
-    lines.push(`.ENDS ${subcktName}`);
-  }
 
   return {
     mpn: spec.id,
