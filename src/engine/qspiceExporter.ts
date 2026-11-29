@@ -14,7 +14,7 @@
 //  - <base>.qraw       : QSPICE64 binary waveform file (Flags: real + <f8 IEEE-754)
 // ============================================================================
 
-import { AcDcDesignState, DcDcDesignState } from '../data/databases';
+import { AcDcDesignState, DcDcDesignState, isSecRcdClampActive, isSecRcSnubberActive } from '../data/databases';
 import { AcDcResults } from './acdcEngine';
 import { DcDcResults } from './dcdcEngine';
 import {
@@ -1200,8 +1200,8 @@ function buildDcDcPowerStageLines(
 
     const rSnubStr = Math.max(2, res.Rsnub_Ohm).toFixed(1);
     const cSnubStr = `${Math.max(220, Math.round(res.Csnub_pF))}p`;
-    const emitSecSnubber = state.clampVariant === 'rc-snubber' || state.secSnubberEnabled !== false;
-    const emitSecRcd = state.clampVariant === 'sec-rcd-clamp';
+    const emitSecSnubber = isSecRcSnubberActive(state);
+    const emitSecRcd = isSecRcdClampActive(state);
     const rcdClamp = suffix ? `rcd_clamp${suffix}` : 'rcd_clamp';
     const rRcdStr = `${Math.max(10, Math.round(res.Rrcd_Ohm))}`;
     const cRcdStr = `${Math.max(10, Math.round(res.Crcd_nF))}n`;
@@ -1254,20 +1254,20 @@ function buildDcDcPowerStageLines(
         wire(8600, 1600 + dy, 9600, 1600 + dy, secCt),
         ...(emitSecRcd
           ? [
-              ...qsymDiodeNative(`D_RCD1${suffix}`, 'D_RCD_FAST', 6800, 1100 + dy, 0),
-              ...qsymDiodeNative(`D_RCD2${suffix}`, 'D_RCD_FAST', 7300, 1100 + dy, 0),
-              netLabel(6800, 900 + dy, secP),
-              netLabel(7300, 900 + dy, secN),
-              ...qsymC(`C_RCD${suffix}`, cRcdStr, 7800, 500 + dy, 0),
-              ...qsymR(`R_RCD${suffix}`, rRcdStr, 8250, 500 + dy, 0),
-              wire(6800, 1300 + dy, 7300, 1300 + dy, rcdClamp),
-              wire(7300, 1300 + dy, 7800, 1300 + dy, rcdClamp),
-              wire(7800, 1300 + dy, 8250, 1300 + dy, rcdClamp),
-              wire(7800, 700 + dy, 7800, 1300 + dy, rcdClamp),
-              wire(8250, 700 + dy, 8250, 1300 + dy, rcdClamp),
-              netLabel(7550, 1300 + dy, rcdClamp),
-              wire(7800, 300 + dy, 7800, 0 + dy, 'GND'),
-              wire(8250, 300 + dy, 8250, 0 + dy, 'GND'),
+              ...qsymDiodeNative(`D_RCD1${suffix}`, 'D_RCD_FAST', 6700, 1100 + dy, 0),
+              ...qsymDiodeNative(`D_RCD2${suffix}`, 'D_RCD_FAST', 7200, 1100 + dy, 0),
+              netLabel(6700, 900 + dy, secP),
+              netLabel(7200, 900 + dy, secN),
+              ...qsymC(`C_RCD${suffix}`, cRcdStr, 7650, 500 + dy, 0),
+              ...qsymR(`R_RCD${suffix}`, rRcdStr, 8200, 500 + dy, 0),
+              wire(6700, 1300 + dy, 7200, 1300 + dy, rcdClamp),
+              wire(7200, 1300 + dy, 7650, 1300 + dy, rcdClamp),
+              wire(7650, 1300 + dy, 8200, 1300 + dy, rcdClamp),
+              wire(7650, 700 + dy, 7650, 1300 + dy, rcdClamp),
+              wire(8200, 700 + dy, 8200, 1300 + dy, rcdClamp),
+              netLabel(7450, 1300 + dy, rcdClamp),
+              wire(7650, 300 + dy, 7650, 0 + dy, 'GND'),
+              wire(8200, 300 + dy, 8200, 0 + dy, 'GND'),
             ]
           : []),
         ...(emitSecSnubber
@@ -1327,18 +1327,18 @@ function buildDcDcPowerStageLines(
         // Current-Doubler Snubbers, Optional Secondary RCD Clamp & Dual Output Inductors L_OUT1 / L_OUT2
         ...(emitSecRcd
           ? [
-              ...qsymDiodeNative(`D_RCD1${suffix}`, 'D_RCD_FAST', 8000, 2000 + dy, 0),
-              ...qsymDiodeNative(`D_RCD2${suffix}`, 'D_RCD_FAST', 8500, 2000 + dy, 0),
-              netLabel(8000, 1800 + dy, secP),
-              netLabel(8500, 1800 + dy, secN),
-              ...qsymC(`C_RCD${suffix}`, cRcdStr, 9050, 2000 + dy, 0),
-              ...qsymR(`R_RCD${suffix}`, rRcdStr, 9550, 2000 + dy, 0),
-              wire(8000, 2200 + dy, 8500, 2200 + dy, rcdClamp),
-              wire(8500, 2200 + dy, 9050, 2200 + dy, rcdClamp),
-              wire(9050, 2200 + dy, 9550, 2200 + dy, rcdClamp),
-              netLabel(8800, 2200 + dy, rcdClamp),
-              netLabel(9050, 1800 + dy, 'GND'),
-              netLabel(9550, 1800 + dy, 'GND'),
+              ...qsymDiodeNative(`D_RCD1${suffix}`, 'D_RCD_FAST', 7850, 2000 + dy, 0),
+              ...qsymDiodeNative(`D_RCD2${suffix}`, 'D_RCD_FAST', 8350, 2000 + dy, 0),
+              netLabel(7850, 1800 + dy, secP),
+              netLabel(8350, 1800 + dy, secN),
+              ...qsymC(`C_RCD${suffix}`, cRcdStr, 8900, 2000 + dy, 0),
+              ...qsymR(`R_RCD${suffix}`, rRcdStr, 9600, 2000 + dy, 0),
+              wire(7850, 2200 + dy, 8350, 2200 + dy, rcdClamp),
+              wire(8350, 2200 + dy, 8900, 2200 + dy, rcdClamp),
+              wire(8900, 2200 + dy, 9600, 2200 + dy, rcdClamp),
+              netLabel(8650, 2200 + dy, rcdClamp),
+              netLabel(8900, 1800 + dy, 'GND'),
+              netLabel(9600, 1800 + dy, 'GND'),
             ]
           : []),
         ...(emitSecSnubber
@@ -1425,16 +1425,16 @@ function buildDcDcPowerStageLines(
         // Optional Secondary Coil RCD Clamp (D_RCD + C_RCD || R_RCD)
         ...(emitSecRcd
           ? [
-              ...qsymDiodeNative(`D_RCD${suffix}`, 'D_RCD_FAST', 8150, 1900 + dy, 0),
-              wire(8150, 1600 + dy, 8150, 1700 + dy, vRectSec),
-              ...qsymC(`C_RCD${suffix}`, cRcdStr, 8600, 2300 + dy, 0),
-              ...qsymR(`R_RCD${suffix}`, rRcdStr, 9050, 2300 + dy, 0),
-              wire(8150, 2100 + dy, 8150, 2500 + dy, rcdClamp),
-              wire(8150, 2500 + dy, 8600, 2500 + dy, rcdClamp),
-              wire(8600, 2500 + dy, 9050, 2500 + dy, rcdClamp),
-              netLabel(8400, 2500 + dy, rcdClamp),
-              netLabel(8600, 2100 + dy, 'GND'),
-              netLabel(9050, 2100 + dy, 'GND'),
+              ...qsymDiodeNative(`D_RCD${suffix}`, 'D_RCD_FAST', 8050, 2000 + dy, 0),
+              wire(8050, 1600 + dy, 8050, 1800 + dy, vRectSec),
+              ...qsymC(`C_RCD${suffix}`, cRcdStr, 8550, 2400 + dy, 0),
+              ...qsymR(`R_RCD${suffix}`, rRcdStr, 9350, 2400 + dy, 0),
+              wire(8050, 2200 + dy, 8050, 2600 + dy, rcdClamp),
+              wire(8050, 2600 + dy, 8550, 2600 + dy, rcdClamp),
+              wire(8550, 2600 + dy, 9350, 2600 + dy, rcdClamp),
+              netLabel(8300, 2600 + dy, rcdClamp),
+              netLabel(8550, 2200 + dy, 'GND'),
+              netLabel(9350, 2200 + dy, 'GND'),
             ]
           : []),
 
@@ -1532,7 +1532,7 @@ function buildDcDcQsch(
   const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(state, res);
   const stage = buildDcDcPowerStageLines(state, res, priModel, secModel, useSrMosfet, overrides);
   const hasPriDiodeClamp = !res.isLLC && state.clampVariant === 'pri-diode-clamp';
-  const hasSecRcdClamp = state.clampVariant === 'sec-rcd-clamp';
+  const hasSecRcdClamp = isSecRcdClampActive(state);
   const rSenseOhm = Math.max(0.0005, state.Rsense_mOhm * 1e-3);
   const seTsw = res.Se_ramp_V_us * 1e6 * (0.5 / fswHz);
 
@@ -1874,7 +1874,7 @@ function buildDcDcCblockQsch(
   const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(state, res);
   const stage = buildDcDcPowerStageLines(state, res, priModel, secModel, useSrMosfet, overrides);
   const hasPriDiodeClamp = !res.isLLC && state.clampVariant === 'pri-diode-clamp';
-  const hasSecRcdClamp = state.clampVariant === 'sec-rcd-clamp';
+  const hasSecRcdClamp = isSecRcdClampActive(state);
 
   const lines: string[] = [
     '«schematic',
@@ -2736,7 +2736,7 @@ export function generateDcDcQspiceBundle(
   const priModel = generateManufacturerMosfetSubckt(res.priDevice, state.nParallelPri);
   const { model: secModel } = resolveDcDcSecModel(state, res);
   const hasPriDiodeClamp = !res.isLLC && state.clampVariant === 'pri-diode-clamp';
-  const hasSecRcdClamp = state.clampVariant === 'sec-rcd-clamp';
+  const hasSecRcdClamp = isSecRcdClampActive(state);
   const libContent = toCrlf(
     [
       `* VoltCraft Power Electronics Studio -- Manufacturer SPICE Model Library`,
@@ -3109,7 +3109,7 @@ export function generateCombinedSystemQspiceBundle(
   const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(dcdcState, dcdcRes);
 
   const hasPriDiodeClamp = !dcdcRes.isLLC && dcdcState.clampVariant === 'pri-diode-clamp';
-  const hasSecRcdClamp = dcdcState.clampVariant === 'sec-rcd-clamp';
+  const hasSecRcdClamp = isSecRcdClampActive(dcdcState);
   const uniqueSubckts = Array.from(
     new Map<string, string>([
       [swModel.subcktName, swModel.spiceText],

@@ -535,6 +535,19 @@ export type DcDcTopologyFamily = 'psfb-1ph' | 'psfb-2ph' | 'llc-fb' | 'llc-hb';
 export type TransformerSecondaryType = 'center-tapped' | 'full-bridge' | 'current-doubler';
 export type RectifierDeviceType = 'sync-fet' | 'schottky-diode';
 export type ClampVariantType = 'pri-diode-clamp' | 'active-clamp' | 'sec-rcd-clamp' | 'rc-snubber';
+
+export function isSecRcdClampActive(
+  state: Pick<DcDcDesignState, 'clampVariant' | 'secRcdClampEnabled'>
+): boolean {
+  return state.clampVariant === 'sec-rcd-clamp' || Boolean(state.secRcdClampEnabled);
+}
+
+export function isSecRcSnubberActive(
+  state: Pick<DcDcDesignState, 'clampVariant' | 'secSnubberEnabled'>
+): boolean {
+  if (state.secSnubberEnabled !== undefined) return Boolean(state.secSnubberEnabled);
+  return state.clampVariant !== 'sec-rcd-clamp';
+}
 export type InterleavingPattern = 'none' | 'split-pri' | 'full-interleaved';
 export type DcDcControlType =
   | '2p2z'
@@ -550,6 +563,7 @@ export interface DcDcDesignState {
   txType: TransformerSecondaryType;
   rectMode: RectifierDeviceType;
   clampVariant: ClampVariantType;
+  secRcdClampEnabled?: boolean;
   secSnubberEnabled?: boolean;
   controlType: DcDcControlType;
   presetName: string;

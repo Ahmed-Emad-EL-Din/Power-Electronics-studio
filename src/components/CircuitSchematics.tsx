@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { DcDcResults } from '../engine/dcdcEngine';
 import { AcDcResults } from '../engine/acdcEngine';
-import { AcDcTopologyType, CapTechnology } from '../data/databases';
+import { AcDcTopologyType, CapTechnology, isSecRcdClampActive, isSecRcSnubberActive } from '../data/databases';
 import {
   generateAcDcLtspiceAsc,
   generateAcDcPlecsBundle,
@@ -565,8 +565,8 @@ const DcDcSchematicSvgContent: React.FC<{
   const isCT = state.txType === 'center-tapped';
   const isCDR = state.txType === 'current-doubler';
   const isSync = state.rectMode === 'sync-fet';
-  const showSecSnubber = state.clampVariant === 'rc-snubber' || Boolean(state.secSnubberEnabled);
-  const showSecRcdClamp = state.clampVariant === 'sec-rcd-clamp';
+  const showSecSnubber = isSecRcSnubberActive(state);
+  const showSecRcdClamp = isSecRcdClampActive(state);
   const lagColor = res.zvsAchieved ? '#10b981' : '#f59e0b';
 
   const cinBank = getDefaultHybridCapBank('dcdc-cin', state);

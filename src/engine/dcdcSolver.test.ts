@@ -2098,6 +2098,29 @@ test('Secondary Coil RCD Clamp (sec-rcd-clamp) & secSnubberEnabled gating across
     assert.deepEqual(findQspiceWirePinCollisions(qspBoth.qschContent), []);
     assert.deepEqual(findQspiceUnnamedWireNets(qspBoth.qschContent), []);
     assert.deepEqual(findPlecsBlockOverlaps(plecsBoth.plecsText, 55, 55), []);
+
+    // Simultaneous Pri Dc1/Dc2 + Sec RCD Clamp with Secondary RC Snubber removed
+    const priPlusSecRcdState: DcDcDesignState = {
+      ...DCDC_PRESETS[0].state,
+      txType,
+      clampVariant: 'pri-diode-clamp',
+      secRcdClampEnabled: true,
+      secSnubberEnabled: false,
+      rectMode: 'sync-fet',
+    };
+    const priPlusSecRcdRes = solveDcDcDesign(priPlusSecRcdState);
+    const cirCombo = generateDcDcSpiceNetlist(priPlusSecRcdState, priPlusSecRcdRes);
+    const qspCombo = generateDcDcQspiceBundle(priPlusSecRcdState, priPlusSecRcdRes);
+    const ascCombo = generateDcDcLtspiceAsc(priPlusSecRcdState, priPlusSecRcdRes);
+    const plecsCombo = generateDcDcPlecsBundle(priPlusSecRcdState, priPlusSecRcdRes);
+    assert.ok(cirCombo.includes('D_CLMP1') && cirCombo.includes(expectedDiode) && !cirCombo.includes('R_SNUB'));
+    assert.ok(qspCombo.qschContent.includes('D_CLMP1') && qspCombo.qschContent.includes(expectedDiode) && !qspCombo.qschContent.includes('R_SNUB'));
+    assert.ok(ascCombo.includes('D_CLMP1') && ascCombo.includes(expectedDiode) && !ascCombo.includes('R_SNUB'));
+    assert.ok(plecsCombo.plecsText.includes('D_RCD') && !plecsCombo.plecsText.includes('R_SNUB'));
+    assert.deepEqual(findQspiceComponentOverlaps(qspCombo.qschContent), []);
+    assert.deepEqual(findQspiceWirePinCollisions(qspCombo.qschContent), []);
+    assert.deepEqual(findQspiceUnnamedWireNets(qspCombo.qschContent), []);
+    assert.deepEqual(findPlecsBlockOverlaps(plecsCombo.plecsText, 55, 55), []);
   }
 });
 

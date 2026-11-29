@@ -9,7 +9,7 @@
 //     hybrid_cap_verification.m + thermal_descriptions.xml + README_PLECS.txt
 // ============================================================================
 
-import { AcDcDesignState, DcDcDesignState } from '../data/databases';
+import { AcDcDesignState, DcDcDesignState, isSecRcdClampActive, isSecRcSnubberActive } from '../data/databases';
 import { AcDcResults } from './acdcEngine';
 import { DcDcResults } from './dcdcEngine';
 import {
@@ -866,8 +866,8 @@ function appendDcDcStageBlocks(params: {
     );
   }
 
-  const emitSecSnubber = state.clampVariant === 'rc-snubber' || state.secSnubberEnabled !== false;
-  const emitSecRcd = state.clampVariant === 'sec-rcd-clamp';
+  const emitSecSnubber = isSecRcSnubberActive(state);
+  const emitSecRcd = isSecRcdClampActive(state);
   const xSnub = useSrMosfet ? xSec + 365 : xSec + 265;
   const xRcd = xSnub + 95;
 

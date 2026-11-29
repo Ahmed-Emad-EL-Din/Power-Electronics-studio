@@ -13,7 +13,7 @@
 //    right-hand SPICE directive column so no .meas / B_ERR expression overlaps
 // ============================================================================
 
-import { AcDcDesignState, DcDcDesignState } from '../data/databases';
+import { AcDcDesignState, DcDcDesignState, isSecRcdClampActive, isSecRcSnubberActive } from '../data/databases';
 import { AcDcResults } from './acdcEngine';
 import { DcDcResults } from './dcdcEngine';
 import { expandHybridCapBankForSpice, getDefaultHybridCapBank } from './passiveDesignEngine';
@@ -432,6 +432,16 @@ export function generateDcDcLtspiceAsc(
   asc.wirePath([llk.right, [1184, Y_TANK_TOP], cres.left]);
   asc.flag(1136, Y_TANK_TOP, 'pri_lk');
 
+  if (!res.isLLC && state.clampVariant === 'pri-diode-clamp') {
+    const dClmp1 = asc.placeVerticalDiodeUp('schottky', 1136, 208, 'D_CLMP1', 'D_CLMP_FAST', false);
+    const dClmp2 = asc.placeVerticalDiodeUp('schottky', 1136, 448, 'D_CLMP2', 'D_CLMP_FAST', false);
+    asc.flag(1136, 176, 'vin_pos');
+    asc.wirePath([[1136, 176], dClmp1.cathode]);
+    asc.wirePath([dClmp1.anode, [1136, Y_TANK_TOP], dClmp2.cathode]);
+    asc.wirePath([dClmp2.anode, [1136, 560]]);
+    asc.gnd(1136, 560);
+  }
+
   // Primary mirrored (M0 -> labels point LEFT), Secondary un-mirrored (R0 -> labels point RIGHT)
   const X_TX_PRI = 1408;
   const X_TX_SEC = 1520;
@@ -591,8 +601,8 @@ export function generateDcDcLtspiceAsc(
   }
 
   // Secondary RC Snubber & Optional Secondary Coil RCD Clamp
-  const emitSecSnubber = state.clampVariant === 'rc-snubber' || state.secSnubberEnabled !== false;
-  const emitSecRcd = state.clampVariant === 'sec-rcd-clamp';
+  const emitSecSnubber = isSecRcSnubberActive(state);
+  const emitSecRcd = isSecRcdClampActive(state);
   const rSnubStr = Math.max(2, res.Rsnub_Ohm).toFixed(1);
   const cSnubStr = `${Math.max(220, Math.round(res.Csnub_pF))}p`;
   if (emitSecSnubber) {
@@ -901,10 +911,17 @@ export function generateDcDcLtspiceAsc(
     992,
     `.meas TRAN Ipri_rms RMS I(L_LK) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`
   );
-  if (emitSecRcd) {
+  if (!res.isLLC && state.clampVariant === 'pri-diode-clamp') {
     asc.directive(
       X_DIR,
       1024,
+      '.MODEL D_CLMP_FAST D(Is=1e-10 N=1.2 Rs=0.05 Cjo=80p tt=15n BV=1200)'
+    );
+  }
+  if (emitSecRcd) {
+    asc.directive(
+      X_DIR,
+      1048,
       '.MODEL D_RCD_FAST D(Is=1e-10 N=1.25 Rs=0.05 Cjo=60p tt=12n BV=650)'
     );
   }
@@ -1361,7 +1378,7 @@ export function generateCombinedSystemLtspiceAsc(
   asc.directive(80, Y_DIR + 160, `.tran 0 ${tStop_ms}m 0 100n`);
   asc.directive(80, Y_DIR + 200, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);
   asc.directive(80, Y_DIR + 240, `.meas TRAN Vout_avg AVG V(v_out) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);
-  if (dcdcState.clampVariant === 'sec-rcd-clamp') {
+  if (isSecRcdClampActive(dcdcState)) {
     asc.directive(
       1400,
       Y_DIR + 240,

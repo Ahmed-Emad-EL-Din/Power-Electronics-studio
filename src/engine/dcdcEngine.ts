@@ -6,6 +6,8 @@ import {
   CoreSpec,
   CoreMaterialSpec,
   SemiconductorSpec,
+  isSecRcdClampActive,
+  isSecRcSnubberActive,
 } from '../data/databases';
 
 export interface BodePoint {
@@ -905,14 +907,24 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
     ? Vsec_ideal_max_V * (1 + 0.28 * os_unclamped)
     : Vsec_ideal_max_V * (1 + os_unclamped) + v_qrr_kick_V;
   const Vsec_ringing_delta_V = Vsec_unclamped_pk_V - Vsec_ideal_max_V;
+  const hasPriActive = state.clampVariant === 'active-clamp';
+  const hasPriDiode = state.clampVariant === 'pri-diode-clamp';
+  const hasSecRcd = isSecRcdClampActive(state);
+  const hasSecRc = isSecRcSnubberActive(state);
   const clampFactor =
-    state.clampVariant === 'active-clamp'
+    hasPriActive && hasSecRcd
+      ? 1.12
+      : hasPriActive
       ? 1.14
-      : state.clampVariant === 'sec-rcd-clamp'
+      : hasPriDiode && hasSecRcd
+      ? 1.16
+      : hasSecRcd
       ? 1.18
-      : state.clampVariant === 'pri-diode-clamp'
+      : hasPriDiode
       ? 1.24
-      : 1.44;
+      : hasSecRc
+      ? 1.36
+      : 1.52;
   const Vsec_overshoot_V = isLLC ? Vsec_ideal_max_V * 1.08 : Vsec_ideal_max_V * clampFactor;
 
   const nSecDevices = state.txType === 'full-bridge' ? 4 : 2;
@@ -927,29 +939,38 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
   const Cclamp_nF = ((I_lag_turnoff_A * Dloss_nom * Tsw) / Math.max(0.1 * Vsec_ideal_pk_V, 2)) * 1e9;
   const Rsnub_Ohm = Z0_ring_Ohm;
   const Csnub_pF = Coss_sec_F * 2.5 * 1e12;
-  const Psnub_W = isLLC
-    ? 1.2
-    : state.clampVariant === 'active-clamp'
-    ? 0.25 * fsw * (Csnub_pF * 1e-12) * Vsec_overshoot_V * Vsec_overshoot_V * nPhases
-    : state.clampVariant === 'pri-diode-clamp'
-    ? 0.45 * fsw * (Csnub_pF * 1e-12) * Vsec_overshoot_V * Vsec_overshoot_V * nPhases
-    : state.clampVariant === 'sec-rcd-clamp'
+  const rcSnubLoss_W = hasSecRc
+    ? (hasPriActive ? 0.25 : hasPriDiode ? 0.45 : hasSecRcd ? 0.35 : 1.15) *
+      fsw *
+      (Csnub_pF * 1e-12) *
+      Vsec_overshoot_V *
+      Vsec_overshoot_V *
+      nPhases
+    : 0;
+  const rcdClampLoss_W = hasSecRcd
     ? 0.55 * fsw * (Csnub_pF * 1e-12) * Vsec_overshoot_V * Vsec_overshoot_V * nPhases
-    : 1.15 * fsw * (Csnub_pF * 1e-12) * Vsec_overshoot_V * Vsec_overshoot_V * nPhases;
+    : 0;
+  const Psnub_W = isLLC ? 1.2 : Math.max(0, rcSnubLoss_W + rcdClampLoss_W);
   const Vrcd_clamp_V = Math.max(Vout * 1.35, Vsec_overshoot_V);
   const Crcd_nF = Math.min(1000, Math.max(100, Math.round(Math.max(100, Cclamp_nF * 2) / 10) * 10));
-  const Rrcd_Ohm = Math.min(1500, Math.max(47, Math.round((Vrcd_clamp_V * Vrcd_clamp_V) / Math.max(1.5, Psnub_W))));
+  const Rrcd_Ohm = Math.min(1500, Math.max(47, Math.round((Vrcd_clamp_V * Vrcd_clamp_V) / Math.max(1.5, Math.max(1.5, Psnub_W)))));
 
   const w_ring = 2 * Math.PI * f_ring_Hz;
   const unclampedRingEnvAmp = Math.max(0.1, (Vsec_unclamped_pk_V - Vsec_ideal_max_V) / Math.max(1, Vsec_ideal_max_V));
   const zeta_snubbed =
-    state.clampVariant === 'active-clamp'
+    hasPriActive && hasSecRcd
+      ? 0.72
+      : hasPriActive
       ? 0.68
-      : state.clampVariant === 'sec-rcd-clamp'
+      : hasPriDiode && hasSecRcd
+      ? 0.66
+      : hasSecRcd
       ? 0.62
-      : state.clampVariant === 'pri-diode-clamp'
+      : hasPriDiode
       ? 0.52
-      : 0.34;
+      : hasSecRc
+      ? 0.42
+      : 0.24;
   const evalRinging = (t_ns: number) => {
     const t_s = Math.max(0, t_ns) * 1e-9;
     const env_unclamped = unclampedRingEnvAmp * Math.exp(-zeta_unclamped * w_ring * t_s) * Math.cos(w_ring * t_s);

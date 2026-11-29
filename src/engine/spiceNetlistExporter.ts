@@ -1,4 +1,4 @@
-import { AcDcDesignState, DcDcDesignState } from '../data/databases';
+import { AcDcDesignState, DcDcDesignState, isSecRcdClampActive, isSecRcSnubberActive } from '../data/databases';
 import { AcDcResults } from './acdcEngine';
 import { DcDcResults } from './dcdcEngine';
 import {
@@ -234,8 +234,8 @@ export function generateDcDcSpiceNetlist(
     );
   }
 
-  const emitSecSnubber = state.clampVariant === 'rc-snubber' || state.secSnubberEnabled !== false;
-  const emitSecRcd = state.clampVariant === 'sec-rcd-clamp';
+  const emitSecSnubber = isSecRcSnubberActive(state);
+  const emitSecRcd = isSecRcdClampActive(state);
   const rSnubStr = Math.max(2, res.Rsnub_Ohm).toFixed(1);
   const cSnubStr = `${Math.max(220, Math.round(res.Csnub_pF))}p`;
   const rcdClampLines = (rectNode: string, includeModel: boolean): string[] => {
@@ -762,8 +762,8 @@ export function generateCombinedSystemSpiceNetlist(
       : `C_BLK pri_lk pri_hot ${dcPassives.Cblk_uF.toFixed(2)}u Rser=${dcPassives.Cblk_esr_mOhm.toFixed(1)}m`
   );
 
-  const emitSecSnubber = dcdcState.clampVariant === 'rc-snubber' || dcdcState.secSnubberEnabled !== false;
-  const emitSecRcd = dcdcState.clampVariant === 'sec-rcd-clamp';
+  const emitSecSnubber = isSecRcSnubberActive(dcdcState);
+  const emitSecRcd = isSecRcdClampActive(dcdcState);
   const combRcdLines = emitSecRcd
     ? [
         ...(dcdcState.txType === 'center-tapped' || dcdcState.txType === 'current-doubler'
