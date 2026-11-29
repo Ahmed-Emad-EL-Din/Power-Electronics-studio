@@ -13,6 +13,7 @@ import {
   DcDcLockableKey,
   optimizeAcDcUnlocked,
   optimizeDcDcUnlocked,
+  selectOptimalSecDeviceId,
 } from '../engine/autoOptimizer';
 import {
   PerCapConfig,
@@ -177,6 +178,18 @@ export const DesignSolverProvider: React.FC<DesignSolverProviderProps> = ({
           Np_turns: dcdcLocked.Np_turns,
           Ns_turns: dcdcLocked.Ns_turns,
         });
+      }
+      if (
+        !options?.bypassAutoOpt &&
+        changedKey !== 'presetName' &&
+        (changedKey === 'rectMode' || patch.rectMode !== undefined) &&
+        !dcdcLocked.secDeviceId &&
+        patch.secDeviceId === undefined
+      ) {
+        const pickedSecId = selectOptimalSecDeviceId(candidate).deviceId;
+        if (pickedSecId !== candidate.secDeviceId) {
+          candidate = { ...candidate, secDeviceId: pickedSecId };
+        }
       }
       if (options?.bypassAutoOpt || !dcdcAutoOpt || changedKey === 'presetName') {
         dcdcStateRef.current = candidate;

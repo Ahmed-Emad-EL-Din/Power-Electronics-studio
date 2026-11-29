@@ -890,11 +890,121 @@ const ACDC_DLL_PINS: DllPinDef[] = [
   { name: 'PWM_PH2', side: 'right', yOffset: -100 },
 ];
 
+function resolveDcDcSecModel(state: DcDcDesignState, res: DcDcResults): {
+  model: ReturnType<typeof generateManufacturerMosfetSubckt>;
+  isMosfet: boolean;
+} {
+  if (state.rectMode === 'sync-fet' && res.secDevice.tech !== 'SiC Schottky') {
+    return {
+      model: generateManufacturerMosfetSubckt(res.secDevice, state.nParallelSec),
+      isMosfet: true,
+    };
+  }
+  return {
+    model: generateManufacturerRectifierSubckt(res.secDevice, state.nParallelSec, state.rectMode),
+    isMosfet: false,
+  };
+}
+
+function buildDcDcSrGateDriveQschLines(
+  txType: DcDcDesignState['txType'],
+  useSrMosfet: boolean,
+  yRow: number,
+  suffix = ''
+): string[] {
+  if (!useSrMosfet) return [];
+  const secP = `sec_p${suffix}`;
+  const secN = `sec_n${suffix}`;
+  const gsr1 = `gsr1${suffix}`;
+  const gsr2 = `gsr2${suffix}`;
+  const gsr3 = `gsr3${suffix}`;
+  const gsr4 = `gsr4${suffix}`;
+
+  if (txType === 'center-tapped' || txType === 'current-doubler') {
+    return [
+      ...qsymBv(
+        `B_GSR1${suffix}`,
+        `V=VGS_DRV*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))`,
+        -10600,
+        yRow,
+        false
+      ),
+      wire(-10600, yRow + 200, -10600, yRow + 400, gsr1),
+      netLabel(-10600, yRow + 400, gsr1),
+      wire(-10600, yRow - 200, -10600, yRow - 400, 'GND'),
+      netLabel(-10600, yRow - 400, 'GND'),
+
+      ...qsymBv(
+        `B_GSR2${suffix}`,
+        `V=VGS_DRV*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))`,
+        -7200,
+        yRow,
+        false
+      ),
+      wire(-7200, yRow + 200, -7200, yRow + 400, gsr2),
+      netLabel(-7200, yRow + 400, gsr2),
+      wire(-7200, yRow - 200, -7200, yRow - 400, 'GND'),
+      netLabel(-7200, yRow - 400, 'GND'),
+    ];
+  }
+
+  return [
+    ...qsymBv(
+      `B_GSR1${suffix}`,
+      `V=VGS_DRV*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))`,
+      -10600,
+      yRow,
+      false
+    ),
+    wire(-10600, yRow + 200, -10600, yRow + 400, gsr1),
+    netLabel(-10600, yRow + 400, gsr1),
+    wire(-10600, yRow - 200, -10600, yRow - 400, secP),
+    netLabel(-10600, yRow - 400, secP),
+
+    ...qsymBv(
+      `B_GSR2${suffix}`,
+      `V=VGS_DRV*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))`,
+      -7200,
+      yRow,
+      false
+    ),
+    wire(-7200, yRow + 200, -7200, yRow + 400, gsr2),
+    netLabel(-7200, yRow + 400, gsr2),
+    wire(-7200, yRow - 200, -7200, yRow - 400, 'GND'),
+    netLabel(-7200, yRow - 400, 'GND'),
+
+    ...qsymBv(
+      `B_GSR3${suffix}`,
+      `V=VGS_DRV*0.5*(1+tanh(40*(V(${secN})-V(${secP})-0.8)))`,
+      -3800,
+      yRow,
+      false
+    ),
+    wire(-3800, yRow + 200, -3800, yRow + 400, gsr3),
+    netLabel(-3800, yRow + 400, gsr3),
+    wire(-3800, yRow - 200, -3800, yRow - 400, secN),
+    netLabel(-3800, yRow - 400, secN),
+
+    ...qsymBv(
+      `B_GSR4${suffix}`,
+      `V=VGS_DRV*0.5*(1+tanh(40*(V(${secP})-V(${secN})-0.8)))`,
+      -400,
+      yRow,
+      false
+    ),
+    wire(-400, yRow + 200, -400, yRow + 400, gsr4),
+    netLabel(-400, yRow + 400, gsr4),
+    wire(-400, yRow - 200, -400, yRow - 400, 'GND'),
+    netLabel(-400, yRow - 400, 'GND'),
+  ];
+}
+
 function buildDcDcPowerStageLines(
   state: DcDcDesignState,
   res: DcDcResults,
   priModel: ReturnType<typeof generateManufacturerMosfetSubckt>,
-  secModel: ReturnType<typeof generateManufacturerRectifierSubckt>,
+  secModel: ReturnType<typeof generateManufacturerMosfetSubckt>,
+  useSrMosfet: boolean,
   overrides?: QspiceDesignOverrides
 ): { lines: string[]; vinX: number; cinStartX: number; topY: number } {
   const passives = resolveEffectiveDcDcPassives(
@@ -1027,200 +1137,250 @@ function buildDcDcPowerStageLines(
     // --- ZONE 3: RESONANT / LEAKAGE TANK, CLAMP & COUPLED HF TRANSFORMER ---
     out.push(
       netLabel(800, 1400 + dy, swa),
-      wire(800, 1400 + dy, 1100, 1400 + dy, swa),
-      ...qsymL(`L_LK${suffix}`, `${passives.Llk_uH.toFixed(2)}u`, 1300, 1400 + dy, 2, false, `Rser=${llkRser}`),
-      wire(1500, 1400 + dy, 1800, 1400 + dy, priLk),
-      wire(1800, 1400 + dy, 2100, 1400 + dy, priLk),
-      netLabel(1800, 1400 + dy, priLk),
+      wire(800, 1400 + dy, 1000, 1400 + dy, swa),
+      ...qsymL(`L_LK${suffix}`, `${passives.Llk_uH.toFixed(2)}u`, 1200, 1400 + dy, 2, false, `Rser=${llkRser}`),
+      wire(1400, 1400 + dy, 1900, 1400 + dy, priLk),
+      wire(1900, 1400 + dy, 2500, 1400 + dy, priLk),
+      netLabel(1900, 1400 + dy, priLk),
       ...qsymC(
         res.isLLC ? `C_RES${suffix}` : `C_BLK${suffix}`,
         res.isLLC ? `${passives.Cr_nF.toFixed(1)}n` : `${passives.Cblk_uF.toFixed(2)}u`,
-        2300,
+        2700,
         1400 + dy,
         2,
         res.isLLC ? undefined : `Rser=${passives.Cblk_esr_mOhm.toFixed(1)}m`
       ),
-      wire(2500, 1400 + dy, 3300, 1400 + dy, priHot),
-      netLabel(2900, 1400 + dy, priHot),
-      wire(3300, 1400 + dy, 3300, 1100 + dy, priHot),
+      wire(2900, 1400 + dy, 3600, 1400 + dy, priHot),
+      netLabel(3200, 1400 + dy, priHot),
+      wire(3600, 1400 + dy, 3600, 1100 + dy, priHot),
       ...qsymL(
         lPri,
         `${Lpri_uH.toFixed(2)}u`,
-        3300,
+        3600,
         900 + dy,
         0,
         true,
         `Rser=${Math.max(0.002, res.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
         'left'
       ),
-      wire(3300, 700 + dy, 3300, 400 + dy, isnsNode),
-      wire(3300, 400 + dy, 2500, 400 + dy, isnsNode),
-      ...qsymR(`R_ISNS${suffix}`, rIsnsStr, 2300, 400 + dy, 2),
-      wire(2100, 400 + dy, 1700, 400 + dy, swb),
-      netLabel(1700, 400 + dy, swb),
-      netLabel(2900, 400 + dy, isnsNode)
+      wire(3600, 700 + dy, 3600, 400 + dy, isnsNode),
+      wire(3600, 400 + dy, 2700, 400 + dy, isnsNode),
+      ...qsymR(`R_ISNS${suffix}`, rIsnsStr, 2500, 400 + dy, 2),
+      wire(2300, 400 + dy, 2150, 400 + dy, swb),
+      netLabel(2150, 400 + dy, swb),
+      netLabel(3200, 400 + dy, isnsNode)
     );
 
     // Primary Clamp Variant (pri-diode-clamp vs active-clamp vs rc-snubber)
     if (!res.isLLC && state.clampVariant === 'pri-diode-clamp') {
       out.push(
-        ...qsymDiodeNative(`D_CLMP1${suffix}`, 'D_CLMP_FAST', 1800, 2200 + dy, 0),
-        wire(1800, 1400 + dy, 1800, 2000 + dy, priLk),
-        netLabel(1800, 2400 + dy, 'vin_pos'),
-        ...qsymDiodeNative(`D_CLMP2${suffix}`, 'D_CLMP_FAST', 1800, 900 + dy, 0),
-        wire(1800, 1100 + dy, 1800, 1400 + dy, priLk),
-        wire(1800, 700 + dy, 1800, 600 + dy, 'GND'),
-        netLabel(1800, 600 + dy, 'GND')
+        ...qsymDiodeNative(`D_CLMP1${suffix}`, 'D_CLMP_FAST', 1900, 2200 + dy, 0),
+        wire(1900, 1400 + dy, 1900, 2000 + dy, priLk),
+        netLabel(1900, 2400 + dy, 'vin_pos'),
+        ...qsymDiodeNative(`D_CLMP2${suffix}`, 'D_CLMP_FAST', 1900, 400 + dy, 0),
+        wire(1900, 600 + dy, 1900, 1400 + dy, priLk),
+        wire(1900, 200 + dy, 1900, 0 + dy, 'GND'),
+        netLabel(1900, 0 + dy, 'GND')
       );
     } else if (!res.isLLC && state.clampVariant === 'active-clamp') {
       const clmpMid = suffix ? `clmp_mid${suffix}` : 'clmp_mid';
       out.push(
-        ...qsymC(`C_CLAMP${suffix}`, `${Math.max(10, Math.round(res.Cclamp_nF))}n`, 1800, 2200 + dy, 0, 'Rser=5m'),
-        wire(1800, 1400 + dy, 1800, 2000 + dy, priLk),
-        ...qsymNmosSubckt(`Q_CLAMP${suffix}`, priModel.subcktName, 2800, 2200 + dy),
-        wire(1800, 2400 + dy, 2400, 2400 + dy, clmpMid),
-        wire(2400, 2400 + dy, 2400, 2000 + dy, clmpMid),
-        wire(2400, 2000 + dy, 2900, 2000 + dy, clmpMid),
-        netLabel(2400, 2400 + dy, clmpMid),
-        netLabel(2900, 2400 + dy, 'vin_pos'),
-        wire(2600, 2200 + dy, 2500, 2200 + dy, g2),
-        netLabel(2500, 2200 + dy, g2)
+        ...qsymC(`C_CLAMP${suffix}`, `${Math.max(10, Math.round(res.Cclamp_nF))}n`, 1900, 2200 + dy, 0, 'Rser=5m'),
+        wire(1900, 1400 + dy, 1900, 2000 + dy, priLk),
+        ...qsymNmosSubckt(`Q_CLAMP${suffix}`, priModel.subcktName, 2900, 2200 + dy),
+        wire(1900, 2400 + dy, 2500, 2400 + dy, clmpMid),
+        wire(2500, 2400 + dy, 2500, 2000 + dy, clmpMid),
+        wire(2500, 2000 + dy, 3000, 2000 + dy, clmpMid),
+        netLabel(2500, 2400 + dy, clmpMid),
+        netLabel(3000, 2400 + dy, 'vin_pos'),
+        wire(2700, 2200 + dy, 2600, 2200 + dy, g2),
+        netLabel(2600, 2200 + dy, g2)
       );
     }
 
     const rSnubStr = Math.max(2, res.Rsnub_Ohm).toFixed(1);
     const cSnubStr = `${Math.max(220, Math.round(res.Csnub_pF))}p`;
-    if (state.txType === 'center-tapped') {
-      out.push(
-        ...qsymL(lSec1, `${Lsec_uH.toFixed(3)}u`, 3750, 1300 + dy, 12, true),
-        ...qsymL(lSec2, `${Lsec_uH.toFixed(3)}u`, 3750, 500 + dy, 12, true),
-        wire(3750, 1100 + dy, 3750, 900 + dy, secCt),
-        wire(3750, 900 + dy, 3750, 700 + dy, secCt),
-        wire(3750, 900 + dy, 4200, 900 + dy, secCt),
-        netLabel(4200, 900 + dy, secCt),
-        directiveText(3050, -250 + dy, `${kTx} ${lPri} ${lSec1} ${lSec2} 0.9995`, 1),
+    const gsr1 = suffix ? `gsr1${suffix}` : 'gsr1';
+    const gsr2 = suffix ? `gsr2${suffix}` : 'gsr2';
+    const gsr3 = suffix ? `gsr3${suffix}` : 'gsr3';
+    const gsr4 = suffix ? `gsr4${suffix}` : 'gsr4';
 
-        ...qsymDiodeSubckt(`D_SR1${suffix}`, secModel.subcktName, 5500, 1400 + dy, 0),
-        ...qsymDiodeSubckt(`D_SR2${suffix}`, secModel.subcktName, 5500, 400 + dy, 0),
-        wire(3750, 1500 + dy, 5500, 1500 + dy, secP),
-        wire(5500, 1500 + dy, 5500, 1600 + dy, secP),
-        netLabel(4900, 1500 + dy, secP),
-        wire(3750, 300 + dy, 5100, 300 + dy, secN),
-        wire(5100, 300 + dy, 5100, 600 + dy, secN),
-        wire(5100, 600 + dy, 5500, 600 + dy, secN),
+    if (state.txType === 'center-tapped') {
+      const sx = useSrMosfet ? 5900 : 5800;
+      out.push(
+        ...qsymL(lSec1, `${Lsec_uH.toFixed(3)}u`, 4050, 1300 + dy, 12, true),
+        ...qsymL(lSec2, `${Lsec_uH.toFixed(3)}u`, 4050, 500 + dy, 12, true),
+        wire(4050, 1100 + dy, 4050, 900 + dy, secCt),
+        wire(4050, 900 + dy, 4050, 700 + dy, secCt),
+        wire(4050, 900 + dy, 4500, 900 + dy, secCt),
+        netLabel(4500, 900 + dy, secCt),
+        directiveText(3350, -250 + dy, `${kTx} ${lPri} ${lSec1} ${lSec2} 0.9995`, 1),
+
+        ...(useSrMosfet
+          ? [
+              ...qsymNmosSubckt(`Q_SR1${suffix}`, secModel.subcktName, 5800, 1400 + dy),
+              ...qsymNmosSubckt(`Q_SR2${suffix}`, secModel.subcktName, 5800, 400 + dy),
+              wire(5600, 1400 + dy, 5300, 1400 + dy, gsr1),
+              netLabel(5300, 1400 + dy, gsr1),
+              wire(5600, 400 + dy, 5300, 400 + dy, gsr2),
+              netLabel(5300, 400 + dy, gsr2),
+            ]
+          : [
+              ...qsymDiodeSubckt(`D_SR1${suffix}`, secModel.subcktName, 5800, 1400 + dy, 0),
+              ...qsymDiodeSubckt(`D_SR2${suffix}`, secModel.subcktName, 5800, 400 + dy, 0),
+            ]),
+
+        wire(4050, 1500 + dy, sx, 1500 + dy, secP),
+        wire(sx, 1500 + dy, sx, 1600 + dy, secP),
+        netLabel(5000, 1500 + dy, secP),
+        wire(4050, 300 + dy, 5200, 300 + dy, secN),
+        wire(5200, 300 + dy, 5200, 600 + dy, secN),
+        wire(5200, 600 + dy, sx, 600 + dy, secN),
         netLabel(4800, 300 + dy, secN),
 
-        wire(5500, 1200 + dy, 5500, 900 + dy, 'GND'),
-        wire(5500, 200 + dy, 5500, 0 + dy, 'GND'),
-        wire(5500, 900 + dy, 6100, 900 + dy, 'GND'),
-        wire(6100, 900 + dy, 6100, 0 + dy, 'GND'),
-        wire(5500, 0 + dy, coutStartX, 0 + dy, 'GND'),
-        netLabel(5500, 0 + dy, 'GND'),
+        wire(sx, 1200 + dy, sx, 900 + dy, 'GND'),
+        wire(sx, 200 + dy, sx, 0 + dy, 'GND'),
+        wire(sx, 900 + dy, 6500, 900 + dy, 'GND'),
+        wire(6500, 900 + dy, 6500, 0 + dy, 'GND'),
+        wire(sx, 0 + dy, coutStartX, 0 + dy, 'GND'),
+        netLabel(sx, 0 + dy, 'GND'),
 
-        netLabel(7700, 1600 + dy, secCt),
-        wire(7700, 1600 + dy, 8200, 1600 + dy, secCt),
-        ...qsymR(`R_SNUB${suffix}`, rSnubStr, 7800, 1100 + dy, 0),
-        ...qsymC(`C_SNUB${suffix}`, cSnubStr, 7800, 500 + dy, 0),
-        wire(7800, 1600 + dy, 7800, 1300 + dy, secCt),
-        wire(7800, 900 + dy, 7800, 700 + dy, snubMid),
-        netLabel(7800, 800 + dy, snubMid),
-        wire(7800, 300 + dy, 7800, 0 + dy, 'GND'),
-        ...qsymL(`L_OUT${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 8400, 1600 + dy, 2, false, `Rser=${loRser}`),
-        wire(8600, 1600 + dy, coutStartX, 1600 + dy, 'v_out'),
+        netLabel(8600, 1600 + dy, secCt),
+        wire(8600, 1600 + dy, 9600, 1600 + dy, secCt),
+        ...qsymR(`R_SNUB${suffix}`, rSnubStr, 8700, 1100 + dy, 0),
+        ...qsymC(`C_SNUB${suffix}`, cSnubStr, 8700, 500 + dy, 0),
+        wire(8700, 1600 + dy, 8700, 1300 + dy, secCt),
+        wire(8700, 900 + dy, 8700, 700 + dy, snubMid),
+        netLabel(8700, 800 + dy, snubMid),
+        wire(8700, 300 + dy, 8700, 0 + dy, 'GND'),
+        ...qsymL(`L_OUT${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 9800, 1600 + dy, 2, false, `Rser=${loRser}`),
+        wire(10000, 1600 + dy, coutStartX, 1600 + dy, 'v_out'),
         ...(includeSharedBuses ? [] : [netLabel(coutStartX, 1600 + dy, 'v_out')])
       );
     } else if (state.txType === 'current-doubler') {
+      const sx1 = useSrMosfet ? 5900 : 5800;
+      const sx2 = useSrMosfet ? 7500 : 7400;
       out.push(
-        ...qsymL(lSec1, `${Lsec_uH.toFixed(3)}u`, 3750, 900 + dy, 12, true),
-        directiveText(3050, -150 + dy, `${kTx} ${lPri} ${lSec1} 0.9995`, 1),
+        ...qsymL(lSec1, `${Lsec_uH.toFixed(3)}u`, 4050, 900 + dy, 12, true),
+        directiveText(3350, -150 + dy, `${kTx} ${lPri} ${lSec1} 0.9995`, 1),
 
-        ...qsymDiodeSubckt(`D_SR1${suffix}`, secModel.subcktName, 5500, 400 + dy, 0),
-        ...qsymDiodeSubckt(`D_SR2${suffix}`, secModel.subcktName, 7100, 400 + dy, 0),
+        ...(useSrMosfet
+          ? [
+              ...qsymNmosSubckt(`Q_SR1${suffix}`, secModel.subcktName, 5800, 400 + dy),
+              ...qsymNmosSubckt(`Q_SR2${suffix}`, secModel.subcktName, 7400, 400 + dy),
+              wire(5600, 400 + dy, 5300, 400 + dy, gsr1),
+              netLabel(5300, 400 + dy, gsr1),
+              wire(7200, 400 + dy, 6900, 400 + dy, gsr2),
+              netLabel(6900, 400 + dy, gsr2),
+            ]
+          : [
+              ...qsymDiodeSubckt(`D_SR1${suffix}`, secModel.subcktName, 5800, 400 + dy, 0),
+              ...qsymDiodeSubckt(`D_SR2${suffix}`, secModel.subcktName, 7400, 400 + dy, 0),
+            ]),
 
-        wire(3750, 1100 + dy, 5500, 1100 + dy, secP),
-        wire(5500, 1100 + dy, 5500, 600 + dy, secP),
-        wire(5500, 1100 + dy, 5500, 1400 + dy, secP),
-        wire(5500, 1400 + dy, 7600, 1400 + dy, secP),
-        netLabel(4900, 1100 + dy, secP),
+        wire(4050, 1100 + dy, sx1, 1100 + dy, secP),
+        wire(sx1, 1100 + dy, sx1, 600 + dy, secP),
+        wire(sx1, 1100 + dy, sx1, 1400 + dy, secP),
+        wire(sx1, 1400 + dy, 9600, 1400 + dy, secP),
+        netLabel(5000, 1100 + dy, secP),
 
-        wire(3750, 700 + dy, 4700, 700 + dy, secN),
+        wire(4050, 700 + dy, 4700, 700 + dy, secN),
         wire(4700, 700 + dy, 4700, -300 + dy, secN),
         wire(4700, -300 + dy, 6700, -300 + dy, secN),
         wire(6700, -300 + dy, 6700, 600 + dy, secN),
-        wire(6700, 600 + dy, 7100, 600 + dy, secN),
-        wire(7100, 600 + dy, 7600, 600 + dy, secN),
+        wire(6700, 600 + dy, sx2, 600 + dy, secN),
+        wire(sx2, 600 + dy, 9600, 600 + dy, secN),
         netLabel(6700, 600 + dy, secN),
 
-        wire(5500, 200 + dy, 5500, 0 + dy, 'GND'),
-        wire(7100, 200 + dy, 7100, 0 + dy, 'GND'),
-        wire(5500, 0 + dy, coutStartX, 0 + dy, 'GND'),
-        netLabel(5500, 0 + dy, 'GND'),
+        wire(sx1, 200 + dy, sx1, 0 + dy, 'GND'),
+        wire(sx2, 200 + dy, sx2, 0 + dy, 'GND'),
+        wire(sx1, 0 + dy, coutStartX, 0 + dy, 'GND'),
+        netLabel(sx1, 0 + dy, 'GND'),
 
         // Current-Doubler Snubbers & Dual Output Inductors L_OUT1 / L_OUT2
-        ...qsymR(`R_SNUB${suffix}`, rSnubStr, 6300, 1100 + dy, 0),
-        ...qsymC(`C_SNUB${suffix}`, cSnubStr, 6300, 500 + dy, 0),
-        wire(6300, 1400 + dy, 6300, 1300 + dy, secP),
-        wire(6300, 900 + dy, 6300, 700 + dy, snubMid),
-        netLabel(6300, 800 + dy, snubMid),
-        wire(6300, 300 + dy, 6300, 0 + dy, 'GND'),
+        ...qsymR(`R_SNUB${suffix}`, rSnubStr, 8700, 1100 + dy, 0),
+        ...qsymC(`C_SNUB${suffix}`, cSnubStr, 8700, 500 + dy, 0),
+        wire(8700, 1400 + dy, 8700, 1300 + dy, secP),
+        wire(8700, 900 + dy, 8700, 700 + dy, snubMid),
+        netLabel(8700, 800 + dy, snubMid),
+        wire(8700, 300 + dy, 8700, 0 + dy, 'GND'),
 
-        ...qsymL(`L_OUT1${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 7800, 1400 + dy, 2, false, `Rser=${loRser}`),
-        ...qsymL(`L_OUT2${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 7800, 600 + dy, 2, false, `Rser=${loRser}`),
+        ...qsymL(`L_OUT1${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 9800, 1400 + dy, 2, false, `Rser=${loRser}`),
+        ...qsymL(`L_OUT2${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 9800, 600 + dy, 2, false, `Rser=${loRser}`),
 
-        ...qsymR(`R_SNUB2${suffix}`, rSnubStr, 8600, 1100 + dy, 0),
-        ...qsymC(`C_SNUB2${suffix}`, cSnubStr, 8600, 500 + dy, 0),
-        netLabel(8600, 1300 + dy, secN),
-        wire(8600, 900 + dy, 8600, 700 + dy, snubMid2),
-        netLabel(8600, 800 + dy, snubMid2),
-        wire(8600, 300 + dy, 8600, 0 + dy, 'GND'),
+        ...qsymR(`R_SNUB2${suffix}`, rSnubStr, 10800, 1100 + dy, 0),
+        ...qsymC(`C_SNUB2${suffix}`, cSnubStr, 10800, 500 + dy, 0),
+        netLabel(10800, 1300 + dy, secN),
+        wire(10800, 900 + dy, 10800, 700 + dy, snubMid2),
+        netLabel(10800, 800 + dy, snubMid2),
+        wire(10800, 300 + dy, 10800, 0 + dy, 'GND'),
 
-        wire(8000, 1400 + dy, 9200, 1400 + dy, 'v_out'),
-        wire(8000, 600 + dy, 9200, 600 + dy, 'v_out'),
-        wire(9200, 600 + dy, 9200, 1600 + dy, 'v_out'),
-        wire(9200, 1600 + dy, coutStartX, 1600 + dy, 'v_out'),
+        wire(10000, 1400 + dy, 11400, 1400 + dy, 'v_out'),
+        wire(10000, 600 + dy, 11400, 600 + dy, 'v_out'),
+        wire(11400, 600 + dy, 11400, 1600 + dy, 'v_out'),
+        wire(11400, 1600 + dy, coutStartX, 1600 + dy, 'v_out'),
         ...(includeSharedBuses ? [] : [netLabel(coutStartX, 1600 + dy, 'v_out')])
       );
     } else {
+      const sx1 = useSrMosfet ? 5900 : 5800;
+      const sx2 = useSrMosfet ? 7700 : 7600;
       out.push(
-        ...qsymL(lSec1, `${Lsec_uH.toFixed(3)}u`, 3750, 900 + dy, 12, true),
-        directiveText(3050, -150 + dy, `${kTx} ${lPri} ${lSec1} 0.9995`, 1),
+        ...qsymL(lSec1, `${Lsec_uH.toFixed(3)}u`, 4050, 900 + dy, 12, true),
+        directiveText(3350, -150 + dy, `${kTx} ${lPri} ${lSec1} 0.9995`, 1),
 
-        ...qsymDiodeSubckt(`D_SR1${suffix}`, secModel.subcktName, 5500, 1400 + dy, 0),
-        ...qsymDiodeSubckt(`D_SR2${suffix}`, secModel.subcktName, 5500, 400 + dy, 0),
-        ...qsymDiodeSubckt(`D_SR3${suffix}`, secModel.subcktName, 7100, 1400 + dy, 0),
-        ...qsymDiodeSubckt(`D_SR4${suffix}`, secModel.subcktName, 7100, 400 + dy, 0),
+        ...(useSrMosfet
+          ? [
+              ...qsymNmosSubckt(`Q_SR1${suffix}`, secModel.subcktName, 5800, 1400 + dy),
+              ...qsymNmosSubckt(`Q_SR2${suffix}`, secModel.subcktName, 5800, 400 + dy),
+              ...qsymNmosSubckt(`Q_SR3${suffix}`, secModel.subcktName, 7600, 1400 + dy),
+              ...qsymNmosSubckt(`Q_SR4${suffix}`, secModel.subcktName, 7600, 400 + dy),
+              wire(5600, 1400 + dy, 5300, 1400 + dy, gsr1),
+              netLabel(5300, 1400 + dy, gsr1),
+              wire(5600, 400 + dy, 5300, 400 + dy, gsr2),
+              netLabel(5300, 400 + dy, gsr2),
+              wire(7400, 1400 + dy, 7100, 1400 + dy, gsr3),
+              netLabel(7100, 1400 + dy, gsr3),
+              wire(7400, 400 + dy, 7100, 400 + dy, gsr4),
+              netLabel(7100, 400 + dy, gsr4),
+            ]
+          : [
+              ...qsymDiodeSubckt(`D_SR1${suffix}`, secModel.subcktName, 5800, 1400 + dy, 0),
+              ...qsymDiodeSubckt(`D_SR2${suffix}`, secModel.subcktName, 5800, 400 + dy, 0),
+              ...qsymDiodeSubckt(`D_SR3${suffix}`, secModel.subcktName, 7600, 1400 + dy, 0),
+              ...qsymDiodeSubckt(`D_SR4${suffix}`, secModel.subcktName, 7600, 400 + dy, 0),
+            ]),
 
-        wire(3750, 1100 + dy, 4900, 1100 + dy, secP),
+        wire(4050, 1100 + dy, 4900, 1100 + dy, secP),
         wire(4900, 1100 + dy, 4900, 900 + dy, secP),
-        wire(4900, 900 + dy, 5500, 900 + dy, secP),
-        wire(3750, 700 + dy, 4700, 700 + dy, secN),
+        wire(4900, 900 + dy, sx1, 900 + dy, secP),
+        wire(4050, 700 + dy, 4700, 700 + dy, secN),
         wire(4700, 700 + dy, 4700, -300 + dy, secN),
         wire(4700, -300 + dy, 6700, -300 + dy, secN),
         wire(6700, -300 + dy, 6700, 900 + dy, secN),
-        wire(6700, 900 + dy, 7100, 900 + dy, secN),
+        wire(6700, 900 + dy, sx2, 900 + dy, secN),
 
-        wire(5500, 1600 + dy, 7100, 1600 + dy, vRectSec),
-        wire(7100, 1600 + dy, 8200, 1600 + dy, vRectSec),
-        netLabel(7500, 1600 + dy, vRectSec),
-        wire(5500, 1200 + dy, 5500, 600 + dy, secP),
-        netLabel(5500, 900 + dy, secP),
-        wire(7100, 1200 + dy, 7100, 600 + dy, secN),
-        netLabel(7100, 900 + dy, secN),
-        wire(5500, 200 + dy, 5500, 0 + dy, 'GND'),
-        wire(7100, 200 + dy, 7100, 0 + dy, 'GND'),
-        wire(5500, 0 + dy, coutStartX, 0 + dy, 'GND'),
-        netLabel(5500, 0 + dy, 'GND'),
+        wire(sx1, 1600 + dy, sx2, 1600 + dy, vRectSec),
+        wire(sx2, 1600 + dy, 9000, 1600 + dy, vRectSec),
+        netLabel(8300, 1600 + dy, vRectSec),
+        wire(sx1, 1200 + dy, sx1, 600 + dy, secP),
+        netLabel(sx1, 900 + dy, secP),
+        wire(sx2, 1200 + dy, sx2, 600 + dy, secN),
+        netLabel(sx2, 900 + dy, secN),
+        wire(sx1, 200 + dy, sx1, 0 + dy, 'GND'),
+        wire(sx2, 200 + dy, sx2, 0 + dy, 'GND'),
+        wire(sx1, 0 + dy, coutStartX, 0 + dy, 'GND'),
+        netLabel(sx1, 0 + dy, 'GND'),
 
         // Secondary RC snubber damps L_lk-C_oss rectifier commutation ringing
-        ...qsymR(`R_SNUB${suffix}`, rSnubStr, 7800, 1100 + dy, 0),
-        ...qsymC(`C_SNUB${suffix}`, cSnubStr, 7800, 500 + dy, 0),
-        wire(7800, 1600 + dy, 7800, 1300 + dy, vRectSec),
-        wire(7800, 900 + dy, 7800, 700 + dy, snubMid),
-        netLabel(7800, 800 + dy, snubMid),
-        wire(7800, 300 + dy, 7800, 0 + dy, 'GND'),
+        ...qsymR(`R_SNUB${suffix}`, rSnubStr, 9000, 1100 + dy, 0),
+        ...qsymC(`C_SNUB${suffix}`, cSnubStr, 9000, 500 + dy, 0),
+        wire(9000, 1600 + dy, 9000, 1300 + dy, vRectSec),
+        wire(9000, 900 + dy, 9000, 700 + dy, snubMid),
+        netLabel(9000, 800 + dy, snubMid),
+        wire(9000, 300 + dy, 9000, 0 + dy, 'GND'),
 
-        ...qsymL(`L_OUT${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 8400, 1600 + dy, 2, false, `Rser=${loRser}`),
-        wire(8600, 1600 + dy, coutStartX, 1600 + dy, 'v_out'),
+        ...qsymL(`L_OUT${suffix}`, `${passives.Lo_uH.toFixed(2)}u`, 10100, 1600 + dy, 2, false, `Rser=${loRser}`),
+        wire(10300, 1600 + dy, coutStartX, 1600 + dy, 'v_out'),
         ...(includeSharedBuses ? [] : [netLabel(coutStartX, 1600 + dy, 'v_out')])
       );
     }
@@ -1228,7 +1388,7 @@ function buildDcDcPowerStageLines(
     return out;
   };
 
-  const coutStartX = state.txType === 'current-doubler' ? 10200 : 9700;
+  const coutStartX = state.txType === 'current-doubler' ? 12400 : 11400;
   lines.push(...emitSinglePhaseBlock('', 0, true, coutStartX));
 
   const isTwoPhase = state.topology === 'psfb-2ph';
@@ -1298,12 +1458,8 @@ function buildDcDcQsch(
     : Math.max(0.15, Math.min(0.94, res.D_applied_nom + (tDead_ns * 1e-9) * fswHz * 2));
 
   const priModel = generateManufacturerMosfetSubckt(res.priDevice, state.nParallelPri);
-  const secModel = generateManufacturerRectifierSubckt(
-    res.secDevice,
-    state.nParallelSec,
-    state.rectMode
-  );
-  const stage = buildDcDcPowerStageLines(state, res, priModel, secModel, overrides);
+  const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(state, res);
+  const stage = buildDcDcPowerStageLines(state, res, priModel, secModel, useSrMosfet, overrides);
   const hasPriDiodeClamp = !res.isLLC && state.clampVariant === 'pri-diode-clamp';
   const rSenseOhm = Math.max(0.0005, state.Rsense_mOhm * 1e-3);
   const seTsw = res.Se_ramp_V_us * 1e6 * (0.5 / fswHz);
@@ -1333,35 +1489,35 @@ function buildDcDcQsch(
         ? `V=limit(FSW*(1.35-0.35*(V(comp_node)/4.0)+0.04*(abs(I(R_ISNS))*10-${res.Vth_charge_V.toFixed(3)})),0.55*FSW,1.85*FSW)`
         : `V=limit(FSW*(1.35-0.35*(V(comp_node)/4.0)),0.55*FSW,1.85*FSW)`;
     lines.push(
-      ...qsymBv('B_FCMD', fCmdExpr, -6600, -1400, false),
-      wire(-6600, -1200, -6600, -1000, 'f_cmd'),
-      netLabel(-6600, -1000, 'f_cmd'),
-      wire(-6600, -1600, -6600, -1800, 'GND'),
-      netLabel(-6600, -1800, 'GND'),
+      ...qsymBv('B_FCMD', fCmdExpr, -9200, -1400, false),
+      wire(-9200, -1200, -9200, -1000, 'f_cmd'),
+      netLabel(-9200, -1000, 'f_cmd'),
+      wire(-9200, -1600, -9200, -1800, 'GND'),
+      netLabel(-9200, -1800, 'GND'),
 
       ...qsymBv(
         'B_G1',
         'V=VGS_DRV*0.5*(1+tanh(400*(sin(2*PI*idt(V(f_cmd)))-sin(PI*TDEAD*V(f_cmd)))))',
-        -4800,
+        -5200,
         -1400,
         false
       ),
-      wire(-4800, -1200, -4800, -1000, 'g1'),
-      netLabel(-4800, -1000, 'g1'),
-      wire(-4800, -1600, -4800, -1800, 'sw_a'),
-      netLabel(-4800, -1800, 'sw_a'),
+      wire(-5200, -1200, -5200, -1000, 'g1'),
+      netLabel(-5200, -1000, 'g1'),
+      wire(-5200, -1600, -5200, -1800, 'sw_a'),
+      netLabel(-5200, -1800, 'sw_a'),
 
       ...qsymBv(
         'B_G2',
         'V=VGS_DRV*0.5*(1+tanh(400*(-sin(2*PI*idt(V(f_cmd)))-sin(PI*TDEAD*V(f_cmd)))))',
-        -1600,
+        -1200,
         -1400,
         false
       ),
-      wire(-1600, -1200, -1600, -1000, 'g2'),
-      netLabel(-1600, -1000, 'g2'),
-      wire(-1600, -1600, -1600, -1800, 'GND'),
-      netLabel(-1600, -1800, 'GND')
+      wire(-1200, -1200, -1200, -1000, 'g2'),
+      netLabel(-1200, -1000, 'g2'),
+      wire(-1200, -1600, -1200, -1800, 'GND'),
+      netLabel(-1200, -1800, 'GND')
     );
 
     if (state.topology === 'llc-fb') {
@@ -1369,28 +1525,29 @@ function buildDcDcQsch(
         ...qsymBv(
           'B_G3',
           'V=VGS_DRV*0.5*(1+tanh(400*(-sin(2*PI*idt(V(f_cmd)))-sin(PI*TDEAD*V(f_cmd)))))',
-          -4200,
+          -5200,
           -2700,
           false
         ),
-        wire(-4200, -2500, -4200, -2300, 'g3'),
-        netLabel(-4200, -2300, 'g3'),
-        wire(-4200, -2900, -4200, -3100, 'sw_b'),
-        netLabel(-4200, -3100, 'sw_b'),
+        wire(-5200, -2500, -5200, -2300, 'g3'),
+        netLabel(-5200, -2300, 'g3'),
+        wire(-5200, -2900, -5200, -3100, 'sw_b'),
+        netLabel(-5200, -3100, 'sw_b'),
 
         ...qsymBv(
           'B_G4',
           'V=VGS_DRV*0.5*(1+tanh(400*(sin(2*PI*idt(V(f_cmd)))-sin(PI*TDEAD*V(f_cmd)))))',
-          -1600,
+          -1200,
           -2700,
           false
         ),
-        wire(-1600, -2500, -1600, -2300, 'g4'),
-        netLabel(-1600, -2300, 'g4'),
-        wire(-1600, -2900, -1600, -3100, 'GND'),
-        netLabel(-1600, -3100, 'GND')
+        wire(-1200, -2500, -1200, -2300, 'g4'),
+        netLabel(-1200, -2300, 'g4'),
+        wire(-1200, -2900, -1200, -3100, 'GND'),
+        netLabel(-1200, -3100, 'GND')
       );
     }
+    lines.push(...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100));
   } else {
     // PSFB Phase-Shift PWM (1-Phase & 2-Phase Interleaved)
     const dCmdExpr =
@@ -1413,87 +1570,89 @@ function buildDcDcQsch(
       wire(-1600, -1600, -1600, -1800, 'GND'),
       netLabel(-1600, -1800, 'GND'),
 
-      ...qsymV('V_SAW', 'PULSE(0 1 0 {TSW-1n} 1n 0 {TSW})', -8200, -2700, 0, false),
-      wire(-8200, -2500, -8200, -2300, 'saw_dc'),
-      netLabel(-8200, -2300, 'saw_dc'),
-      wire(-8200, -2900, -8200, -3100, 'GND'),
-      netLabel(-8200, -3100, 'GND'),
+      ...qsymV('V_SAW', 'PULSE(0 1 0 {TSW-1n} 1n 0 {TSW})', -10600, -2700, 0, false),
+      wire(-10600, -2500, -10600, -2300, 'saw_dc'),
+      netLabel(-10600, -2300, 'saw_dc'),
+      wire(-10600, -2900, -10600, -3100, 'GND'),
+      netLabel(-10600, -3100, 'GND'),
 
-      ...qsymBv('B_DCMD', dCmdExpr, -6600, -2700, false),
-      wire(-6600, -2500, -6600, -2300, 'd_cmd_dc'),
-      netLabel(-6600, -2300, 'd_cmd_dc'),
-      wire(-6600, -2900, -6600, -3100, 'GND'),
-      netLabel(-6600, -3100, 'GND'),
+      ...qsymBv('B_DCMD', dCmdExpr, -8400, -2700, false),
+      wire(-8400, -2500, -8400, -2300, 'd_cmd_dc'),
+      netLabel(-8400, -2300, 'd_cmd_dc'),
+      wire(-8400, -2900, -8400, -3100, 'GND'),
+      netLabel(-8400, -3100, 'GND'),
 
       ...qsymBv(
         'B_G3',
         'V=VGS_DRV*0.5*(1+tanh(400*(sin(2*PI*(V(saw_dc)-0.5*V(d_cmd_dc)-0.5*TDEAD/TSW))-sin(PI*TDEAD/TSW))))',
-        -4200,
+        -4600,
         -2700,
         false
       ),
-      wire(-4200, -2500, -4200, -2300, 'g3'),
-      netLabel(-4200, -2300, 'g3'),
-      wire(-4200, -2900, -4200, -3100, 'sw_b'),
-      netLabel(-4200, -3100, 'sw_b'),
+      wire(-4600, -2500, -4600, -2300, 'g3'),
+      netLabel(-4600, -2300, 'g3'),
+      wire(-4600, -2900, -4600, -3100, 'sw_b'),
+      netLabel(-4600, -3100, 'sw_b'),
 
       ...qsymBv(
         'B_G4',
         'V=VGS_DRV*0.5*(1+tanh(400*(-sin(2*PI*(V(saw_dc)-0.5*V(d_cmd_dc)-0.5*TDEAD/TSW))-sin(PI*TDEAD/TSW))))',
-        -1600,
+        -800,
         -2700,
         false
       ),
-      wire(-1600, -2500, -1600, -2300, 'g4'),
-      netLabel(-1600, -2300, 'g4'),
-      wire(-1600, -2900, -1600, -3100, 'GND'),
-      netLabel(-1600, -3100, 'GND')
+      wire(-800, -2500, -800, -2300, 'g4'),
+      netLabel(-800, -2300, 'g4'),
+      wire(-800, -2900, -800, -3100, 'GND'),
+      netLabel(-800, -3100, 'GND'),
+      ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100)
     );
 
     if (state.topology === 'psfb-2ph') {
       // Phase-2 90-deg interleaved gate drivers
       lines.push(
-        ...qsymV('V_SAW2', 'PULSE(0 1 {0.25*TSW} {TSW-1n} 1n 0 {TSW})', -8200, -4100, 0, false),
-        wire(-8200, -3900, -8200, -3700, 'saw_dc2'),
-        netLabel(-8200, -3700, 'saw_dc2'),
-        wire(-8200, -4300, -8200, -4500, 'GND'),
-        netLabel(-8200, -4500, 'GND'),
+        ...qsymV('V_SAW2', 'PULSE(0 1 {0.25*TSW} {TSW-1n} 1n 0 {TSW})', -10600, -5500, 0, false),
+        wire(-10600, -5300, -10600, -5100, 'saw_dc2'),
+        netLabel(-10600, -5100, 'saw_dc2'),
+        wire(-10600, -5700, -10600, -5900, 'GND'),
+        netLabel(-10600, -5900, 'GND'),
 
-        ...qsymV('V_G1_2', `PULSE(0 ${vgsDrv} {0.25*TSW} 15n 15n {TON} {TSW})`, -6600, -4100, 0, false),
-        wire(-6600, -3900, -6600, -3700, 'g1_2'),
-        netLabel(-6600, -3700, 'g1_2'),
-        wire(-6600, -4300, -6600, -4500, 'sw_a_2'),
-        netLabel(-6600, -4500, 'sw_a_2'),
+        ...qsymV('V_G1_2', `PULSE(0 ${vgsDrv} {0.25*TSW} 15n 15n {TON} {TSW})`, -8400, -5500, 0, false),
+        wire(-8400, -5300, -8400, -5100, 'g1_2'),
+        netLabel(-8400, -5100, 'g1_2'),
+        wire(-8400, -5700, -8400, -5900, 'sw_a_2'),
+        netLabel(-8400, -5900, 'sw_a_2'),
 
-        ...qsymV('V_G2_2', `PULSE(0 ${vgsDrv} {0.75*TSW} 15n 15n {TON} {TSW})`, -5200, -4100, 0, false),
-        wire(-5200, -3900, -5200, -3700, 'g2_2'),
-        netLabel(-5200, -3700, 'g2_2'),
-        wire(-5200, -4300, -5200, -4500, 'GND'),
-        netLabel(-5200, -4500, 'GND'),
+        ...qsymV('V_G2_2', `PULSE(0 ${vgsDrv} {0.75*TSW} 15n 15n {TON} {TSW})`, -6400, -5500, 0, false),
+        wire(-6400, -5300, -6400, -5100, 'g2_2'),
+        netLabel(-6400, -5100, 'g2_2'),
+        wire(-6400, -5700, -6400, -5900, 'GND'),
+        netLabel(-6400, -5900, 'GND'),
 
         ...qsymBv(
           'B_G3_2',
           'V=VGS_DRV*0.5*(1+tanh(400*(sin(2*PI*(V(saw_dc2)-0.5*V(d_cmd_dc)-0.5*TDEAD/TSW))-sin(PI*TDEAD/TSW))))',
-          -3400,
-          -4100,
+          -4200,
+          -5500,
           false
         ),
-        wire(-3400, -3900, -3400, -3700, 'g3_2'),
-        netLabel(-3400, -3700, 'g3_2'),
-        wire(-3400, -4300, -3400, -4500, 'sw_b_2'),
-        netLabel(-3400, -4500, 'sw_b_2'),
+        wire(-4200, -5300, -4200, -5100, 'g3_2'),
+        netLabel(-4200, -5100, 'g3_2'),
+        wire(-4200, -5700, -4200, -5900, 'sw_b_2'),
+        netLabel(-4200, -5900, 'sw_b_2'),
 
         ...qsymBv(
           'B_G4_2',
           'V=VGS_DRV*0.5*(1+tanh(400*(-sin(2*PI*(V(saw_dc2)-0.5*V(d_cmd_dc)-0.5*TDEAD/TSW))-sin(PI*TDEAD/TSW))))',
-          -1600,
-          -4100,
+          -400,
+          -5500,
           false
         ),
-        wire(-1600, -3900, -1600, -3700, 'g4_2'),
-        netLabel(-1600, -3700, 'g4_2'),
-        wire(-1600, -4300, -1600, -4500, 'GND'),
-        netLabel(-1600, -4500, 'GND')
+        wire(-400, -5300, -400, -5100, 'g4_2'),
+        netLabel(-400, -5100, 'g4_2'),
+        wire(-400, -5700, -400, -5900, 'GND'),
+        netLabel(-400, -5900, 'GND'),
+        ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -6800, '_2')
       );
     }
   }
@@ -1536,7 +1695,7 @@ function buildDcDcQsch(
     ...qsymR('R_COMP', rCompStr, 6800, -1200, 2),
     wire(5300, -1200, 6600, -1200, 'err_node'),
     wire(7000, -1200, 8600, -1200, 'comp_node'),
-    wire(8600, -1200, 9200, -1200, 'comp_node'),
+    wire(8600, -1200, 9600, -1200, 'comp_node'),
     netLabel(7800, -1200, 'comp_node'),
 
     ...qsymC('C_COMP', cCompStr, 8600, -1600, 0),
@@ -1544,10 +1703,10 @@ function buildDcDcQsch(
     wire(8600, -1800, 8600, -2000, 'GND'),
     netLabel(8600, -2000, 'GND'),
 
-    ...qsymC('C_COMP2', cComp2Str, 9200, -1600, 0),
-    wire(9200, -1200, 9200, -1400, 'comp_node'),
-    wire(9200, -1800, 9200, -2000, 'GND'),
-    netLabel(9200, -2000, 'GND')
+    ...qsymC('C_COMP2', cComp2Str, 9600, -1600, 0),
+    wire(9600, -1200, 9600, -1400, 'comp_node'),
+    wire(9600, -1800, 9600, -2000, 'GND'),
+    netLabel(9600, -2000, 'GND')
   );
 
   if (res.isTwoZeroComp) {
@@ -1561,13 +1720,13 @@ function buildDcDcQsch(
     );
   }
 
-  // --- ZONE 6: QSPICE SIMULATION DIRECTIVES (x=+10000, y=-1100..-3980) ---
+  // --- ZONE 6: QSPICE SIMULATION DIRECTIVES (x=+11000, y=-1100..-3980) ---
   lines.push(
-    directiveText(10000, -1100, '.lib voltcraft_models.lib', 1),
+    directiveText(11000, -1100, '.lib voltcraft_models.lib', 1),
     ...(hasPriDiodeClamp
       ? [
           directiveText(
-            10000,
+            11000,
             -800,
             '.MODEL D_CLMP_FAST D(Is=1e-10 N=1.2 Rs=0.05 Cjo=80p tt=15n BV=1200)',
             0.9
@@ -1575,34 +1734,34 @@ function buildDcDcQsch(
         ]
       : []),
     directiveText(
-      10000,
+      11000,
       -1420,
       `.param FSW=${fswHz} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} D_INIT=${dInit.toFixed(4)} VGS_DRV=${vgsDrv}`,
       1
     ),
     directiveText(
-      10000,
+      11000,
       -1740,
       `.param TSW={1/FSW} THALF={0.5*TSW} TDEAD=${tDead_ns}n TON={THALF-TDEAD}`,
       1
     ),
-    directiveText(10000, -2060, `.ic V(v_out)={VOUT_REF*0.98} V(comp_node)={D_INIT*4.0}`, 1),
-    directiveText(10000, -2380, '.options reltol=1m gmin=1e-10 abstol=1e-9', 1),
-    directiveText(10000, -2700, `.tran 0 ${tStop_us}u 0 ${maxStep}`, 1),
+    directiveText(11000, -2060, `.ic V(v_out)={VOUT_REF*0.98} V(comp_node)={D_INIT*4.0}`, 1),
+    directiveText(11000, -2380, '.options reltol=1m gmin=1e-10 abstol=1e-9', 1),
+    directiveText(11000, -2700, `.tran 0 ${tStop_us}u 0 ${maxStep}`, 1),
     directiveText(
-      10000,
+      11000,
       -3020,
       `.meas TRAN Vout_avg AVG V(v_out) FROM ${tMeasStart_us}u TO ${tStop_us}u`,
       1
     ),
     directiveText(
-      10000,
+      11000,
       -3340,
       `.meas TRAN Ipri_rms RMS I(L_LK) FROM ${tMeasStart_us}u TO ${tStop_us}u`,
       1
     ),
     directiveText(
-      10000,
+      11000,
       -3660,
       `; C++ DLL closed-loop variant: ${baseName}_cblock.qsch (${ctrlFn}.cpp) | Pre-sim: ${baseName}.qraw`,
       0.9
@@ -1628,13 +1787,10 @@ function buildDcDcCblockQsch(
   const fswHz = state.fsw_kHz * 1e3;
   const { tStop_us, tMeasStart_us, maxStep } = resolveDcDcSimStopUs(fswHz, simStopTime_us);
 
+  const vgsDrv = Math.max(5, Math.min(20, state.Vgs_drive_V || 12));
   const priModel = generateManufacturerMosfetSubckt(res.priDevice, state.nParallelPri);
-  const secModel = generateManufacturerRectifierSubckt(
-    res.secDevice,
-    state.nParallelSec,
-    state.rectMode
-  );
-  const stage = buildDcDcPowerStageLines(state, res, priModel, secModel, overrides);
+  const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(state, res);
+  const stage = buildDcDcPowerStageLines(state, res, priModel, secModel, useSrMosfet, overrides);
   const hasPriDiodeClamp = !res.isLLC && state.clampVariant === 'pri-diode-clamp';
 
   const lines: string[] = [
@@ -1729,6 +1885,10 @@ function buildDcDcCblockQsch(
   }
 
   lines.push(
+    ...buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -4100),
+    ...(state.topology === 'psfb-2ph'
+      ? buildDcDcSrGateDriveQschLines(state.txType, useSrMosfet, -5400, '_2')
+      : []),
     directiveText(3800, -1200, '.lib voltcraft_models.lib', 1),
     ...(hasPriDiodeClamp
       ? [
@@ -1743,7 +1903,7 @@ function buildDcDcCblockQsch(
     directiveText(
       3800,
       -1520,
-      `.param FSW=${fswHz} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V}`,
+      `.param FSW=${fswHz} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} VGS_DRV=${vgsDrv}`,
       1
     ),
     directiveText(3800, -1840, `.ic V(v_out)={VOUT_REF*0.98}`, 1),
@@ -2481,11 +2641,7 @@ export function generateDcDcQspiceBundle(
   const libFileName = 'voltcraft_models.lib';
 
   const priModel = generateManufacturerMosfetSubckt(res.priDevice, state.nParallelPri);
-  const secModel = generateManufacturerRectifierSubckt(
-    res.secDevice,
-    state.nParallelSec,
-    state.rectMode
-  );
+  const { model: secModel } = resolveDcDcSecModel(state, res);
   const hasPriDiodeClamp = !res.isLLC && state.clampVariant === 'pri-diode-clamp';
   const libContent = toCrlf(
     [
@@ -2853,11 +3009,7 @@ export function generateCombinedSystemQspiceBundle(
     acdcState.topology === '1ph-totem-pfc' || acdcState.topology === '2ph-interleaved-totem';
   const lfSyncModel = isTotemPole ? generatePfcLfSyncMosfetSubckt(acdcState.Vdc_bus_V) : undefined;
   const priModel = generateManufacturerMosfetSubckt(dcdcRes.priDevice, dcdcState.nParallelPri);
-  const secModel = generateManufacturerRectifierSubckt(
-    dcdcRes.secDevice,
-    dcdcState.nParallelSec,
-    dcdcState.rectMode
-  );
+  const { model: secModel, isMosfet: useSrMosfet } = resolveDcDcSecModel(dcdcState, dcdcRes);
 
   const hasPriDiodeClamp = !dcdcRes.isLLC && dcdcState.clampVariant === 'pri-diode-clamp';
   const uniqueSubckts = Array.from(
@@ -2897,7 +3049,14 @@ export function generateCombinedSystemQspiceBundle(
     lfSyncModel,
     overrides
   );
-  const dcdcStageInfo = buildDcDcPowerStageLines(dcdcState, dcdcRes, priModel, secModel, overrides);
+  const dcdcStageInfo = buildDcDcPowerStageLines(
+    dcdcState,
+    dcdcRes,
+    priModel,
+    secModel,
+    useSrMosfet,
+    overrides
+  );
   const acdcQschRaw = buildAcDcQsch(baseName, ctrlFn, acdcState, acdcRes, undefined, overrides);
   const dcdcQschRaw = buildDcDcQsch(baseName, ctrlFn, dcdcState, dcdcRes, undefined, overrides);
 

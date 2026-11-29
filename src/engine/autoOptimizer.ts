@@ -105,7 +105,7 @@ export const DCDC_DEFAULT_LOCKS: Record<DcDcLockableKey, boolean> = {
   interleaving: false,
   insulationThickness_mm: false,
   priDeviceId: true, // Keep user's explicit MOSFET unless unlocked or Optimize All requested
-  secDeviceId: true,
+  secDeviceId: false, // Unlocked by default so switching rectMode (SR <-> Diode) auto-selects matching part unless locked
   nParallelPri: false,
   nParallelSec: false,
   Vgs_drive_V: false,
@@ -269,6 +269,59 @@ function snapNearest(val: number, series: number[]): number {
     }
   }
   return chosen;
+}
+
+export function selectOptimalSecDeviceId(state: DcDcDesignState): {
+  deviceId: string;
+  vSecReqStrict: number;
+  device: (typeof SEMICONDUCTOR_DATABASE)[number];
+} {
+  const isLLC = state.topology === 'llc-fb' || state.topology === 'llc-hb';
+  const n = Math.max(0.2, state.Np_turns / Math.max(1, state.Ns_turns));
+  const vSecPkEst =
+    state.txType === 'center-tapped'
+      ? (2 * state.Vin_max_V) / n
+      : state.Vin_max_V / n;
+  const wantDiode = state.rectMode === 'schottky-diode';
+  const clampMult =
+    state.clampVariant === 'active-clamp'
+      ? 1.14
+      : state.clampVariant === 'pri-diode-clamp'
+      ? 1.24
+      : 1.44;
+  const vSecReqStrict = isLLC
+    ? vSecPkEst * 1.28
+    : Math.max(vSecPkEst * clampMult * 1.25, vSecPkEst * 1.88 * 1.15);
+  const vSecReqFallback = vSecPkEst * clampMult * 1.25;
+  const pool = SEMICONDUCTOR_DATABASE.filter(
+    (d) =>
+      (d.role === 'secondary' || d.role === 'both') &&
+      (wantDiode ? d.tech === 'SiC Schottky' : d.tech !== 'SiC Schottky')
+  );
+  const strictCands = pool.filter((d) => d.Vds_max_V >= vSecReqStrict);
+  const fallbackCands =
+    strictCands.length > 0
+      ? strictCands
+      : pool.filter((d) => d.Vds_max_V >= vSecReqFallback);
+  const voltageFiltered =
+    fallbackCands.length > 0
+      ? fallbackCands
+      : pool.filter((d) => d.Vds_max_V >= vSecPkEst * 1.12);
+  const secCandidates = (
+    voltageFiltered.length > 0
+      ? voltageFiltered
+      : [...pool].sort((a, b) => b.Vds_max_V - a.Vds_max_V)
+  ).sort((a, b) => {
+    const scoreA = a.Rds_on_25C_mOhm * (1 + a.Qg_nC / 400);
+    const scoreB = b.Rds_on_25C_mOhm * (1 + b.Qg_nC / 400);
+    return scoreA - scoreB || a.Rds_on_25C_mOhm - b.Rds_on_25C_mOhm;
+  });
+  const chosen = secCandidates[0] || SEMICONDUCTOR_DATABASE[14];
+  return {
+    deviceId: chosen.id,
+    vSecReqStrict,
+    device: chosen,
+  };
 }
 
 /**
@@ -504,44 +557,13 @@ export function optimizeDcDcUnlocked(
       ? (2 * next.Vin_max_V) / n
       : next.Vin_max_V / n;
   if (isCanEdit('secDeviceId')) {
-    const wantDiode = next.rectMode === 'schottky-diode';
-    const clampMult =
-      next.clampVariant === 'active-clamp'
-        ? 1.14
-        : next.clampVariant === 'pri-diode-clamp'
-        ? 1.24
-        : 1.44;
-    const vSecReqStrict = isLLC
-      ? vSecPkEst * 1.28
-      : Math.max(vSecPkEst * clampMult * 1.25, vSecPkEst * 1.88 * 1.15);
-    const vSecReqFallback = vSecPkEst * clampMult * 1.25;
-    const pool = SEMICONDUCTOR_DATABASE.filter(
-      (d) =>
-        (d.role === 'secondary' || d.role === 'both') &&
-        (wantDiode ? d.tech === 'SiC Schottky' : d.tech !== 'SiC Schottky')
+    const secPick = selectOptimalSecDeviceId(next);
+    applyStr(
+      'secDeviceId',
+      'Secondary Rectifier',
+      secPick.deviceId,
+      `Rated ${secPick.device.Vds_max_V}V (${secPick.device.Rds_on_25C_mOhm} mΩ) with unclamped ringing headroom ≥ ${Math.round(secPick.vSecReqStrict)} V`
     );
-    const strictCands = pool.filter((d) => d.Vds_max_V >= vSecReqStrict);
-    const fallbackCands =
-      strictCands.length > 0
-        ? strictCands
-        : pool.filter((d) => d.Vds_max_V >= vSecReqFallback);
-    const secCandidates = (
-      fallbackCands.length > 0
-        ? fallbackCands
-        : pool.filter((d) => d.Vds_max_V >= vSecPkEst * 1.12)
-    ).sort((a, b) => {
-      const scoreA = a.Rds_on_25C_mOhm * (1 + a.Qg_nC / 400);
-      const scoreB = b.Rds_on_25C_mOhm * (1 + b.Qg_nC / 400);
-      return scoreA - scoreB || a.Rds_on_25C_mOhm - b.Rds_on_25C_mOhm;
-    });
-    if (secCandidates.length > 0) {
-      applyStr(
-        'secDeviceId',
-        'Secondary Rectifier',
-        secCandidates[0].id,
-        `Rated ${secCandidates[0].Vds_max_V}V (${secCandidates[0].Rds_on_25C_mOhm} mΩ) with unclamped ringing headroom ≥ ${Math.round(vSecReqStrict)} V`
-      );
-    }
   }
   const secDevice =
     SEMICONDUCTOR_DATABASE.find((d) => d.id === next.secDeviceId) || SEMICONDUCTOR_DATABASE[14];

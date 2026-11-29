@@ -3521,7 +3521,13 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
                     <select
                       value={state.secDeviceId}
                       onChange={(e) => setField('secDeviceId', e.target.value)}
-                      className="w-full mt-0.5 px-2 py-1 text-xs font-mono bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded"
+                      className={`w-full mt-0.5 px-2 py-1 text-xs font-mono bg-slate-50 dark:bg-slate-900 border rounded ${
+                        lockedParams.secDeviceId
+                          ? 'border-amber-500/50'
+                          : isAutoUpdated('secDeviceId')
+                          ? 'border-emerald-500/70'
+                          : 'border-slate-300 dark:border-slate-700'
+                      }`}
                     >
                       {SEMICONDUCTOR_DATABASE.filter((d) => d.role !== 'primary').map((d) => (
                         <option key={d.id} value={d.id}>
