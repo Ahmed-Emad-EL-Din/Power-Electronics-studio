@@ -18,6 +18,7 @@ import {
   getDefaultHybridCapBank,
   solveHybridCapBank,
 } from '../engine/passiveDesignEngine';
+import { useDesignSolver } from './DesignSolverContext';
 import { Download, Image as ImageIcon, ZoomIn, ZoomOut, Maximize2, Archive, FileCode } from 'lucide-react';
 
 // ============================================================================
@@ -1290,6 +1291,7 @@ export const DcDcReportSchematicSvg: React.FC<{ res: DcDcResults }> = ({ res }) 
 
 export const DcDcSchematicView: React.FC<{ res: DcDcResults }> = ({ res }) => {
   const { state } = res;
+  const { inductorConfigs, capacitorConfigs } = useDesignSolver();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [zoom, setZoom] = useState<number>(100);
   const { exportSvg, exportPng } = useSchematicExport(
@@ -1377,7 +1379,10 @@ export const DcDcSchematicView: React.FC<{ res: DcDcResults }> = ({ res }) => {
           <button
             type="button"
             onClick={() => {
-              const bundle = generateDcDcQspiceBundle(state, res);
+              const bundle = generateDcDcQspiceBundle(state, res, undefined, {
+                inductorConfigs,
+                capacitorConfigs,
+              });
               const blob = new Blob([new Uint8Array(bundle.zipBytes)], { type: 'application/zip' });
               const url = URL.createObjectURL(blob);
               const a = document.createElement('a');
@@ -2230,6 +2235,7 @@ export const AcDcSchematicView: React.FC<{
   reportOnly?: boolean;
 }> = ({ res, onTopologyChange, reportOnly = false }) => {
   const { state } = res;
+  const { inductorConfigs, capacitorConfigs } = useDesignSolver();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [zoom, setZoom] = useState<number>(100);
   const [selectedNodeId, setSelectedNodeId] = useState<string>('N3');
@@ -2614,7 +2620,10 @@ export const AcDcSchematicView: React.FC<{
           <button
             type="button"
             onClick={() => {
-              const bundle = generateAcDcQspiceBundle(state, res);
+              const bundle = generateAcDcQspiceBundle(state, res, undefined, {
+                inductorConfigs,
+                capacitorConfigs,
+              });
               const blob = new Blob([new Uint8Array(bundle.zipBytes)], { type: 'application/zip' });
               const url = URL.createObjectURL(blob);
               const a = document.createElement('a');
@@ -2844,6 +2853,7 @@ export const CombinedSystemSchematicView: React.FC<{
 }) => {
   const acdcState = acdcRes.state;
   const dcdcState = dcdcRes.state;
+  const { inductorConfigs, capacitorConfigs } = useDesignSolver();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [zoom, setZoom] = useState<number>(100);
   const { exportSvg, exportPng } = useSchematicExport(
@@ -2970,7 +2980,15 @@ export const CombinedSystemSchematicView: React.FC<{
                 <button
                   type="button"
                   onClick={() => {
-                    const bundle = generateCombinedSystemQspiceBundle(acdcState, acdcRes, dcdcState, dcdcRes, sharedMcu);
+                    const bundle = generateCombinedSystemQspiceBundle(
+                      acdcState,
+                      acdcRes,
+                      dcdcState,
+                      dcdcRes,
+                      sharedMcu,
+                      undefined,
+                      { inductorConfigs, capacitorConfigs }
+                    );
                     const copy = new Uint8Array(bundle.zipBytes.length);
                     copy.set(bundle.zipBytes);
                     const blob = new Blob([copy.buffer], { type: 'application/zip' });

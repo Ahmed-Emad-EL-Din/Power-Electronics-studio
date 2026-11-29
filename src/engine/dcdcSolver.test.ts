@@ -1169,7 +1169,7 @@ test('QSPICE ZIP bundle exports valid .zip with runnable .qsch, _cblock.qsch, .q
   assert.ok(dcBundle.qschContent.includes('«component '));
   assert.ok(!dcBundle.qschContent.includes('«type: Ø(.DLL)»'));
   assert.ok(dcBundle.qschContent.includes('«type: X»'));
-  assert.ok(dcBundle.qschContent.includes('PULSE(0 12'));
+  assert.ok(dcBundle.qschContent.includes(`PULSE(0 ${dcState.Vgs_drive_V}`));
   assert.ok(dcBundle.qschContent.includes('.lib voltcraft_models.lib'));
   assert.ok(!dcBundle.qschContent.includes('«library file: voltcraft_models.lib»'));
   // C-Block variant carries properly formatted Ø(.DLL) symbol
@@ -1220,8 +1220,12 @@ test('QSPICE ZIP bundle exports valid .zip with runnable .qsch, _cblock.qsch, .q
   assert.ok(acBundle.qschContent.startsWith('«schematic'));
   assert.ok(!acBundle.qschContent.includes('«type: Ø(.DLL)»'));
   assert.ok(acBundle.cblockQschContent.includes('«type: Ø(.DLL)»'));
-  assert.ok(acBundle.qschContent.includes('GBJ2510_DIODE'));
-  assert.ok(acBundle.libContent.includes('GBJ2510_DIODE'));
+  assert.ok(acBundle.qschContent.includes('Q_LF_HI') && acBundle.qschContent.includes('Q_PFC1_HS'));
+  assert.ok(acBundle.libContent.includes('IPT60R022S7_LF'));
+  const acBoostPreset = ACDC_PRESETS.find((p) => p.state.topology === '2ph-interleaved-boost')!;
+  const acBoostBundle = generateAcDcQspiceBundle(acBoostPreset.state, solveAcDcDesign(acBoostPreset.state));
+  assert.ok(acBoostBundle.qschContent.includes('GBJ2510_DIODE'));
+  assert.ok(acBoostBundle.libContent.includes('GBJ2510_DIODE'));
   assert.ok(acBundle.qsymFiles.some((f) => f.path.endsWith('.qsym')));
   assert.ok(acBundle.qrawContent.includes('V(v_dc)') && acBundle.qrawContent.includes('I(L_DM)'));
   assert.ok(acBundle.qrawContent.includes('Flags: real') && acBundle.qrawContent.includes('Binary:'));
@@ -1653,9 +1657,20 @@ test('QSPICE schematics have zero unnamed wire nets (no V(n01)/V(n02)) and prese
       );
     }
     if (!res.isLLC) {
+      if (preset.state.txType === 'current-doubler') {
+        assert.ok(
+          bundle.qschContent.includes('"sec_p"»') && bundle.qschContent.includes('"sec_n"»'),
+          `Expected explicit sec_p/sec_n ports for current-doubler in ${preset.id}`
+        );
+      } else {
+        assert.ok(
+          bundle.qschContent.includes('"v_rect_sec"»'),
+          `Expected explicit net port "v_rect_sec" (no Stage 1 v_rect collision) in ${preset.id}`
+        );
+      }
       assert.ok(
-        bundle.qschContent.includes('"v_rect_sec"»'),
-        `Expected explicit net port "v_rect_sec" (no Stage 1 v_rect collision) in ${preset.id}`
+        !bundle.qschContent.includes('"v_rect"»'),
+        `DC-DC ${preset.id} must not emit Stage 1 v_rect label`
       );
     }
   }
@@ -1804,6 +1819,153 @@ test('QSPICE PSFB closes voltage regulation loop (V_REF=2.5V, B_COMP/C_COMP, B_G
   assert.deepEqual(findQspiceComponentOverlaps(comb.qschContent), []);
   assert.deepEqual(findQspiceWirePinCollisions(comb.qschContent), []);
   assert.deepEqual(findQspiceUnnamedWireNets(comb.qschContent), []);
+});
+
+test('QSPICE & SPICE .cir faithfully represent every topology, clamp, gate-drive, compensator, passive override, and control mode', () => {
+  // 1. PSFB 2-Phase Current-Doubler + Type-III Lead Network + Active Clamp + Custom Vgs/Rsense
+  const cdrBase = DCDC_PRESETS.find((p) => p.id === 'psfb-2ph-6k6-cdr-2p2z')!.state;
+  const cdrState: DcDcDesignState = {
+    ...cdrBase,
+    clampVariant: 'active-clamp',
+    controlType: 'type-iii',
+    Vgs_drive_V: 15,
+    Rsense_mOhm: 12,
+  };
+  const cdrRes = solveDcDcDesign(cdrState);
+  const cdrBundle = generateDcDcQspiceBundle(cdrState, cdrRes);
+  assert.deepEqual(findQspiceComponentOverlaps(cdrBundle.qschContent), []);
+  assert.deepEqual(findQspiceWirePinCollisions(cdrBundle.qschContent), []);
+  assert.deepEqual(findQspiceUnnamedWireNets(cdrBundle.qschContent), []);
+  // Current doubler dual output inductors + phase 2
+  assert.ok(cdrBundle.qschContent.includes('L_OUT1') && cdrBundle.qschContent.includes('L_OUT2'));
+  assert.ok(cdrBundle.qschContent.includes('L_OUT1_2') && cdrBundle.qschContent.includes('L_OUT2_2'));
+  assert.ok(cdrBundle.qschContent.includes('B_G3_2') && cdrBundle.qschContent.includes('B_G4_2'));
+  // Active clamp + Type-III lead network + custom Vgs=15V & Rsense=12mOhm
+  assert.ok(cdrBundle.qschContent.includes('Q_CLAMP') && cdrBundle.qschContent.includes('C_CLAMP'));
+  assert.ok(cdrBundle.qschContent.includes('R_LEAD') && cdrBundle.qschContent.includes('C_LEAD'));
+  assert.ok(cdrBundle.qschContent.includes('VGS_DRV=15') && cdrBundle.qschContent.includes('PULSE(0 15'));
+  assert.ok(cdrBundle.qschContent.includes('"12.0m"'));
+  assert.ok(cdrBundle.cirContent.includes('L_OUT1') && cdrBundle.cirContent.includes('L_OUT2_2'));
+  assert.ok(cdrBundle.cirContent.includes('XQ_CLAMP') && cdrBundle.cirContent.includes('R_LEAD'));
+  assert.ok(cdrBundle.cppContent.includes('VGS_DRV = 15.0'));
+
+  // 2. PSFB Primary Diode Clamp + OTA Type-II Compensator
+  const otaState: DcDcDesignState = {
+    ...DCDC_PRESETS[0].state,
+    clampVariant: 'pri-diode-clamp',
+    type2Architecture: 'ota',
+    ota_gm_mS: 2.2,
+  };
+  const otaRes = solveDcDcDesign(otaState);
+  const otaBundle = generateDcDcQspiceBundle(otaState, otaRes);
+  assert.deepEqual(findQspiceComponentOverlaps(otaBundle.qschContent), []);
+  assert.deepEqual(findQspiceWirePinCollisions(otaBundle.qschContent), []);
+  assert.deepEqual(findQspiceUnnamedWireNets(otaBundle.qschContent), []);
+  assert.ok(otaBundle.qschContent.includes('D_CLMP1') && otaBundle.qschContent.includes('D_CLMP_FAST'));
+  assert.ok(otaBundle.qschContent.includes('"1.25"') && otaBundle.qschContent.includes('C_COMP2'));
+  assert.ok(otaBundle.cirContent.includes('D_CLMP1') && cdrRes.isLLC === false);
+
+  // 3. LLC Full-Bridge + Half-Bridge: Closed-loop PFM VCO (NO PSFB B_DCMD phase shift!)
+  const llcFbState = DCDC_PRESETS.find((p) => p.id === 'llc-3kw-sr-ct-charge')!.state;
+  const llcFbBundle = generateDcDcQspiceBundle(llcFbState, solveDcDcDesign(llcFbState));
+  assert.deepEqual(findQspiceComponentOverlaps(llcFbBundle.qschContent), []);
+  assert.deepEqual(findQspiceWirePinCollisions(llcFbBundle.qschContent), []);
+  assert.deepEqual(findQspiceUnnamedWireNets(llcFbBundle.qschContent), []);
+  assert.ok(llcFbBundle.qschContent.includes('B_FCMD') && llcFbBundle.qschContent.includes('idt(V(f_cmd))'));
+  assert.ok(!llcFbBundle.qschContent.includes('B_DCMD'), 'LLC must use PFM VCO, not PSFB phase-shift B_DCMD');
+  assert.ok(llcFbBundle.cppContent.includes('PFM') && llcFbBundle.cirContent.includes('C_RES'));
+
+  const llcHbState: DcDcDesignState = { ...llcFbState, topology: 'llc-hb' };
+  const llcHbBundle = generateDcDcQspiceBundle(llcHbState, solveDcDcDesign(llcHbState));
+  assert.deepEqual(findQspiceComponentOverlaps(llcHbBundle.qschContent), []);
+  assert.deepEqual(findQspiceWirePinCollisions(llcHbBundle.qschContent), []);
+  assert.deepEqual(findQspiceUnnamedWireNets(llcHbBundle.qschContent), []);
+  assert.ok(llcHbBundle.qschContent.includes('C_HB_TOP') && llcHbBundle.qschContent.includes('B_FCMD'));
+
+  // 4. AC-DC Totem-Pole (LF Sync MOSFETs, NO GBJ2510 bridge) + Dual-Boost + EMI passives + MPC mismatch
+  const totemState = ACDC_PRESETS.find((p) => p.id === 'acdc-11kw-hv-pfc')!.state;
+  const totemRes = solveAcDcDesign(totemState);
+  const totemBundle = generateAcDcQspiceBundle(totemState, totemRes);
+  assert.deepEqual(findQspiceComponentOverlaps(totemBundle.qschContent), []);
+  assert.deepEqual(findQspiceWirePinCollisions(totemBundle.qschContent), []);
+  assert.deepEqual(findQspiceUnnamedWireNets(totemBundle.qschContent), []);
+  assert.ok(totemBundle.qschContent.includes('Q_LF_HI') && totemBundle.qschContent.includes('Q_PFC1_HS'));
+  assert.ok(!totemBundle.qschContent.includes('GBJ2510_DIODE'), 'Totem-pole must not emit diode bridge');
+  assert.ok(totemBundle.qschContent.includes('L_CM') && totemBundle.qschContent.includes('C_Y1'));
+  assert.ok(totemBundle.libContent.includes('C3M0016120K_LF') && totemBundle.cirContent.includes('XQ_S1'));
+  assert.ok(totemBundle.cppContent.includes('LPFC_H') && totemBundle.cppContent.includes('Model Predictive Control'));
+
+  const dualState = ACDC_PRESETS.find((p) => p.id === 'acdc-4k0-dual-boost')!.state;
+  const dualRes = solveAcDcDesign(dualState);
+  const dualBundle = generateAcDcQspiceBundle(dualState, dualRes);
+  assert.deepEqual(findQspiceComponentOverlaps(dualBundle.qschContent), []);
+  assert.deepEqual(findQspiceWirePinCollisions(dualBundle.qschContent), []);
+  assert.deepEqual(findQspiceUnnamedWireNets(dualBundle.qschContent), []);
+  assert.ok(dualBundle.qschContent.includes('D_R1') && dualBundle.qschContent.includes('D_R2'));
+  assert.ok(!dualBundle.qschContent.includes('D_R3'), 'Dual-boost only uses 2 return diodes');
+
+  // 5. Passive Designer Overrides (inductorConfigs + capacitorConfigs) propagate into QSPICE & SPICE .cir
+  const overrides = {
+    inductorConfigs: {
+      'dcdc-out-choke': {
+        buildMode: 'custom' as const,
+        overrides: { targetL_uH: 7.5 },
+        locks: {
+          targetL_uH: true,
+          coreId: false,
+          materialId: false,
+          turnsN: false,
+          airGap_mm: false,
+          wireAwg: false,
+          parallelStrands: false,
+          conductorForm: false,
+        },
+      },
+      'pfc-boost': {
+        buildMode: 'custom' as const,
+        overrides: { targetL_uH: 410 },
+        locks: {
+          targetL_uH: true,
+          coreId: false,
+          materialId: false,
+          turnsN: false,
+          airGap_mm: false,
+          wireAwg: false,
+          parallelStrands: false,
+          conductorForm: false,
+        },
+      },
+    },
+    capacitorConfigs: {
+      'dcdc-res-cap': {
+        viewMode: 'builder' as const,
+        overrides: { targetC_uF: 22 },
+        locks: { targetC_uF: true, partId: false, seriesCount: false, parallelCount: false },
+      },
+    },
+  };
+  const dcCustomBundle = generateDcDcQspiceBundle(DCDC_PRESETS[0].state, solveDcDcDesign(DCDC_PRESETS[0].state), undefined, overrides);
+  assert.ok(dcCustomBundle.qschContent.includes('"7.50u"'), 'Expected custom dcdc-out-choke 7.50u in .qsch');
+  assert.ok(dcCustomBundle.cirContent.includes('7.50u'), 'Expected custom dcdc-out-choke 7.50u in .cir');
+  assert.ok(dcCustomBundle.qschContent.includes('"40.00u"') && !dcCustomBundle.qschContent.includes('"45.00u"'), 'Expected custom dcdc-res-cap bank C_BLK 40.00u in .qsch');
+  const acCustomBundle = generateAcDcQspiceBundle(totemState, totemRes, undefined, overrides);
+  assert.ok(acCustomBundle.qschContent.includes('"410.0u"'), 'Expected custom ac-pfc-ind 410.0u in .qsch');
+  assert.ok(acCustomBundle.cirContent.includes('410.0u'), 'Expected custom ac-pfc-ind 410.0u in .cir');
+
+  // 6. Combined 2-Stage Totem-Pole + 2-Phase PSFB (stage2Dy = -10400, sharedMcu B_VDC_FF vs B_PG_OK)
+  const comb2PhShared = generateCombinedSystemQspiceBundle(totemState, totemRes, cdrState, cdrRes, true, undefined, overrides);
+  assert.deepEqual(findQspiceComponentOverlaps(comb2PhShared.qschContent), []);
+  assert.deepEqual(findQspiceWirePinCollisions(comb2PhShared.qschContent), []);
+  assert.deepEqual(findQspiceUnnamedWireNets(comb2PhShared.qschContent), []);
+  assert.ok(comb2PhShared.qschContent.includes('B_VDC_FF'));
+  assert.ok(!comb2PhShared.qschContent.includes('B_PG_OK'));
+
+  const comb2PhSep = generateCombinedSystemQspiceBundle(totemState, totemRes, cdrState, cdrRes, false, undefined, overrides);
+  assert.deepEqual(findQspiceComponentOverlaps(comb2PhSep.qschContent), []);
+  assert.deepEqual(findQspiceWirePinCollisions(comb2PhSep.qschContent), []);
+  assert.deepEqual(findQspiceUnnamedWireNets(comb2PhSep.qschContent), []);
+  assert.ok(comb2PhSep.qschContent.includes('B_PG_OK'));
+  assert.ok(!comb2PhSep.qschContent.includes('B_VDC_FF'));
 });
 
 

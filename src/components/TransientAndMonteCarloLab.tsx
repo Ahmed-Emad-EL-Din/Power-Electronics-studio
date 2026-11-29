@@ -29,6 +29,7 @@ import {
   type ProjectOutputMode,
 } from '../engine/systemCascadeEngine';
 import { buildQspiceBinaryFile } from '../engine/zipBuilder';
+import { useDesignSolver } from './DesignSolverContext';
 import { OscilloscopeViewer } from './OscilloscopeViewer';
 import { InteractiveChart } from './InteractiveChart';
 import {
@@ -77,6 +78,12 @@ export const TransientAndMonteCarloLab: React.FC<TransientAndMonteCarloLabProps>
   combinedSimTimeMs: propCombinedSimMs,
   onChangeCombinedSimTimeMs,
 }) => {
+  const { inductorConfigs, capacitorConfigs } = useDesignSolver();
+  const spiceOverrides = useMemo(
+    () => ({ inductorConfigs, capacitorConfigs }),
+    [inductorConfigs, capacitorConfigs]
+  );
+
   // Transient Simulator Controls
   const [scenario, setScenario] = useState<'load-step' | 'soft-start'>('load-step');
   const [initLoad, setInitLoad] = useState<number>(20);
@@ -170,8 +177,8 @@ export const TransientAndMonteCarloLab: React.FC<TransientAndMonteCarloLabProps>
   );
 
   const dcdcQspiceBundle = useMemo(
-    () => generateDcDcQspiceBundle(dcdcState, dcdcRes, effectiveDcdcSimUs),
-    [dcdcState, dcdcRes, effectiveDcdcSimUs]
+    () => generateDcDcQspiceBundle(dcdcState, dcdcRes, effectiveDcdcSimUs, spiceOverrides),
+    [dcdcState, dcdcRes, effectiveDcdcSimUs, spiceOverrides]
   );
 
   const codePreview = useMemo(() => {
@@ -199,8 +206,10 @@ export const TransientAndMonteCarloLab: React.FC<TransientAndMonteCarloLabProps>
         sharedMcu,
         effectiveCombinedSimMs
       );
-    if (exportTab === 'dcdc-cir') return generateDcDcSpiceNetlist(dcdcState, dcdcRes, effectiveDcdcSimUs);
-    if (exportTab === 'acdc-cir') return generateAcDcSpiceNetlist(acdcState, acdcRes, effectiveAcdcSimMs);
+    if (exportTab === 'dcdc-cir')
+      return generateDcDcSpiceNetlist(dcdcState, dcdcRes, effectiveDcdcSimUs, spiceOverrides);
+    if (exportTab === 'acdc-cir')
+      return generateAcDcSpiceNetlist(acdcState, acdcRes, effectiveAcdcSimMs, spiceOverrides);
     if (exportTab === 'combined-cir')
       return generateCombinedSystemSpiceNetlist(
         acdcState,
@@ -208,7 +217,8 @@ export const TransientAndMonteCarloLab: React.FC<TransientAndMonteCarloLabProps>
         dcdcState,
         dcdcRes,
         sharedMcu,
-        effectiveCombinedSimMs
+        effectiveCombinedSimMs,
+        spiceOverrides
       );
     return generateControlFirmwareHeader(dcdcState, dcdcRes, acdcState, acdcRes, sharedMcu);
   }, [
@@ -218,6 +228,7 @@ export const TransientAndMonteCarloLab: React.FC<TransientAndMonteCarloLabProps>
     acdcState,
     acdcRes,
     dcdcQspiceBundle,
+    spiceOverrides,
     sharedMcu,
     effectiveDcdcSimUs,
     effectiveAcdcSimMs,
@@ -272,10 +283,11 @@ export const TransientAndMonteCarloLab: React.FC<TransientAndMonteCarloLabProps>
             dcdcState,
             dcdcRes,
             sharedMcu,
-            effectiveCombinedSimMs
+            effectiveCombinedSimMs,
+            spiceOverrides
           )
         : target === 'acdc'
-        ? generateAcDcQspiceBundle(acdcState, acdcRes, effectiveAcdcSimMs)
+        ? generateAcDcQspiceBundle(acdcState, acdcRes, effectiveAcdcSimMs, spiceOverrides)
         : dcdcQspiceBundle;
     const blob = new Blob([new Uint8Array(bundle.zipBytes)], { type: 'application/zip' });
     const url = URL.createObjectURL(blob);
