@@ -660,6 +660,10 @@ describe('Power Electronics Studio — Automated UI, Button, Theme & Code-Splitt
     svgText = getSvgText();
     assert.ok(!svgText.includes('C4D20120D'), 'expected SR MOSFET label on schematic SVG after switching back to Sync MOSFET (SR)');
 
+    // 6. Verify DcDcSchematicSvg uses widened 1205px viewBox and stacked ZVS/Transformer headers without clipping
+    const dcdcSvgEl = host.querySelector('svg[viewBox="0 0 1205 510"]');
+    assert.ok(dcdcSvgEl, 'expected widened 1205x510 DC-DC schematic SVG viewBox to prevent load label clipping');
+
     await act(async () => {
       root.unmount();
     });

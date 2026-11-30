@@ -96,6 +96,7 @@ interface DiodeProps {
   label?: string;
   sublabel?: string;
   color?: string;
+  labelSide?: 'right' | 'left';
 }
 
 export const DiodeSymbol: React.FC<DiodeProps> = ({
@@ -106,6 +107,7 @@ export const DiodeSymbol: React.FC<DiodeProps> = ({
   label,
   sublabel,
   color = '#f59e0b',
+  labelSide = 'right',
 }) => {
   const rot = dir === 'up' ? 0 : dir === 'right' ? 90 : dir === 'down' ? 180 : -90;
   return (
@@ -125,12 +127,25 @@ export const DiodeSymbol: React.FC<DiodeProps> = ({
         )}
       </g>
       {label && (
-        <text x="11" y="-2" fill={color} fontSize="9.5" fontWeight="bold">
+        <text
+          x={labelSide === 'left' ? -11 : 11}
+          y="-2"
+          textAnchor={labelSide === 'left' ? 'end' : 'start'}
+          fill={color}
+          fontSize="9.5"
+          fontWeight="bold"
+        >
           {label}
         </text>
       )}
       {sublabel && (
-        <text x="11" y="8" fill="#94a3b8" fontSize="8">
+        <text
+          x={labelSide === 'left' ? -11 : 11}
+          y="8"
+          textAnchor={labelSide === 'left' ? 'end' : 'start'}
+          fill="#94a3b8"
+          fontSize="8"
+        >
           {sublabel}
         </text>
       )}
@@ -247,6 +262,7 @@ interface ResistorVProps {
   label: string;
   sublabel?: string;
   color?: string;
+  labelSide?: 'right' | 'left';
 }
 
 export const ResistorV: React.FC<ResistorVProps> = ({
@@ -255,6 +271,7 @@ export const ResistorV: React.FC<ResistorVProps> = ({
   label,
   sublabel,
   color = '#cbd5e1',
+  labelSide = 'right',
 }) => (
   <g transform={`translate(${x}, ${y})`}>
     <path
@@ -263,11 +280,26 @@ export const ResistorV: React.FC<ResistorVProps> = ({
       stroke={color}
       strokeWidth="1.7"
     />
-    <text x="10" y="-2" fill={color} fontSize="9.5" fontWeight="bold">
-      {label}
-    </text>
+    {label && (
+      <text
+        x={labelSide === 'left' ? -10 : 10}
+        y="-2"
+        textAnchor={labelSide === 'left' ? 'end' : 'start'}
+        fill={color}
+        fontSize="9.5"
+        fontWeight="bold"
+      >
+        {label}
+      </text>
+    )}
     {sublabel && (
-      <text x="10" y="9" fill="#94a3b8" fontSize="8">
+      <text
+        x={labelSide === 'left' ? -10 : 10}
+        y="9"
+        textAnchor={labelSide === 'left' ? 'end' : 'start'}
+        fill="#94a3b8"
+        fontSize="8"
+      >
         {sublabel}
       </text>
     )}
@@ -597,26 +629,34 @@ const DcDcSchematicSvgContent: React.FC<{
     <>
       {/* Stage Headers */}
       <text x="30" y="24" fill="#64748b" fontSize="9.5" fontWeight="bold">
-        {isCombinedChild ? 'STAGE 2 DC-LINK BUS & HYBRID Cin' : 'DC INPUT & HYBRID Cin'}
+        {isCombinedChild ? 'STAGE 2 DC-LINK & Cin' : 'DC INPUT & HYBRID Cin'}
       </text>
       <text x="175" y="24" fill="#06b6d4" fontSize="9.5" fontWeight="bold">
         {isHB
           ? 'HALF-BRIDGE (Q1–Q2)'
           : is2Ph
-          ? '2-PHASE INTERLEAVED H-BRIDGES (0° & 90°)'
+          ? '2-PHASE INTERLEAVED (0°/90°)'
           : 'PRIMARY FULL-BRIDGE (Q1–Q4)'}
       </text>
       <text x="365" y="24" fill="#38bdf8" fontSize="9.5" fontWeight="bold">
-        {isLLC ? 'RESONANT TANK (Cr, Lr, Lm)' : `ZVS TANK & CLAMP (${clampLabel})`}
+        {isLLC ? 'RESONANT TANK (Cr, Lr, Lm)' : 'ZVS TANK & CLAMP'}
       </text>
-      <text x="545" y="24" fill="#a855f7" fontSize="9.5" fontWeight="bold">
-        HF TRANSFORMER ({res.core.name})
+      {!isLLC && (
+        <text x="365" y="34" fill="#7dd3fc" fontSize="7.5" fontWeight="bold">
+          ({clampLabel})
+        </text>
+      )}
+      <text x="548" y="24" fill="#a855f7" fontSize="9.5" fontWeight="bold">
+        HF TRANSFORMER
       </text>
-      <text x="690" y="24" fill="#10b981" fontSize="9.5" fontWeight="bold">
+      <text x="548" y="34" fill="#c084fc" fontSize="7.5" fontWeight="bold">
+        ({res.core.name})
+      </text>
+      <text x="698" y="24" fill="#10b981" fontSize="9.5" fontWeight="bold">
         {isCT ? 'CENTER-TAPPED' : isCDR ? 'CURRENT-DOUBLER' : 'FULL-BRIDGE'}{' '}
         {isSync ? 'SYNC FETs' : 'DIODES'}
       </text>
-      <text x="905" y="24" fill="#f59e0b" fontSize="9.5" fontWeight="bold">
+      <text x="925" y="24" fill="#f59e0b" fontSize="9.5" fontWeight="bold">
         HYBRID Cout BANK &amp; LOAD
       </text>
 
@@ -662,7 +702,7 @@ const DcDcSchematicSvgContent: React.FC<{
         yTop={60}
         yBot={310}
         summaryText={`Cin: ${cinSol.summaryLabel}`}
-        summaryY={330}
+        summaryY={338}
         accentColor="#06b6d4"
       />
       <GroundSymbol x={112} y={310} />
@@ -808,9 +848,9 @@ const DcDcSchematicSvgContent: React.FC<{
                     <line x1="275" y1="60" x2="478" y2="60" stroke="currentColor" strokeWidth="1.5" />
                     <line x1="275" y1="310" x2="478" y2="310" stroke="currentColor" strokeWidth="1.5" />
                     <line x1="478" y1="60" x2="478" y2="96" stroke="currentColor" strokeWidth="1.5" />
-                    <DiodeSymbol x={478} y={114} dir="up" isSchottky label="Dc1" sublabel={res.priClampDiode.mpn} color="#f59e0b" />
+                    <DiodeSymbol x={478} y={114} dir="up" isSchottky label="Dc1" sublabel={res.priClampDiode.mpn} color="#f59e0b" labelSide="left" />
                     <line x1="478" y1="132" x2="478" y2="232" stroke="currentColor" strokeWidth="1.5" />
-                    <DiodeSymbol x={478} y={250} dir="up" isSchottky label="Dc2" sublabel={res.priClampDiode.mpn} color="#f59e0b" />
+                    <DiodeSymbol x={478} y={250} dir="up" isSchottky label="Dc2" sublabel={res.priClampDiode.mpn} color="#f59e0b" labelSide="left" />
                     <line x1="478" y1="268" x2="478" y2="310" stroke="currentColor" strokeWidth="1.5" />
                     <circle cx="478" cy="172" r="3.5" fill="#f59e0b" />
                   </g>
@@ -914,7 +954,7 @@ const DcDcSchematicSvgContent: React.FC<{
               <text x="571" y="122" textAnchor="middle" fill="#e2e8f0" fontSize="9.5" fontWeight="bold">
                 Np:{res.Np_actual} / Ns:{res.Ns_actual}
               </text>
-              <text x="571" y="264" textAnchor="middle" fill="#c084fc" fontSize="9">
+              <text x="571" y="263" textAnchor="middle" fill="#c084fc" fontSize="9">
                 n={state.turnsRatio_n}:1 · Bpk={res.Bpk_mT.toFixed(0)}mT
               </text>
               <text x="571" y="276" textAnchor="middle" fill="#94a3b8" fontSize="8.5">
@@ -982,7 +1022,7 @@ const DcDcSchematicSvgContent: React.FC<{
                 )}
                 <line x1="760" y1="287" x2="760" y2="310" stroke="currentColor" strokeWidth="1.7" />
 
-                <line x1="670" y1="310" x2="1105" y2="310" stroke="currentColor" strokeWidth="1.8" />
+                <line x1="670" y1="310" x2="1080" y2="310" stroke="currentColor" strokeWidth="1.8" />
                 <circle cx="695" cy="310" r="3" fill="#10b981" />
                 <circle cx="760" cy="310" r="3" fill="#10b981" />
               </g>
@@ -1000,7 +1040,7 @@ const DcDcSchematicSvgContent: React.FC<{
                 <line x1="685" y1="85" x2="894" y2="85" stroke="#f59e0b" strokeWidth="2" />
                 <line x1="894" y1="85" x2="894" y2="105" stroke="#f59e0b" strokeWidth="2" />
                 {/* Bottom rectifier bus at y=310 */}
-                <line x1="685" y1="310" x2="1105" y2="310" stroke="currentColor" strokeWidth="1.8" />
+                <line x1="685" y1="310" x2="1080" y2="310" stroke="currentColor" strokeWidth="1.8" />
 
                 {/* Leg 1: SR1/D1 (top) & SR2/D2 (bottom) at x=685 */}
                 <line x1="685" y1="85" x2="685" y2="100" stroke="currentColor" strokeWidth="1.6" />
@@ -1160,7 +1200,7 @@ const DcDcSchematicSvgContent: React.FC<{
                 <line x1="834" y1="135" x2="942" y2="135" stroke="#f59e0b" strokeWidth="1.8" />
                 <line x1="942" y1="135" x2="942" y2="105" stroke="#f59e0b" strokeWidth="1.8" />
 
-                <line x1="670" y1="310" x2="1105" y2="310" stroke="currentColor" strokeWidth="1.8" />
+                <line x1="670" y1="310" x2="1080" y2="310" stroke="currentColor" strokeWidth="1.8" />
               </g>
             )}
 
@@ -1211,10 +1251,29 @@ const DcDcSchematicSvgContent: React.FC<{
                     <>
                       <line x1="814" y1={yBar} x2="854" y2={yBar} stroke="#f59e0b" strokeWidth="1.5" />
                       <line x1="814" y1={yBar} x2="814" y2={yComp - 24} stroke="currentColor" strokeWidth="1.4" />
-                      <ResistorV x={814} y={yComp} label={`Rrcd=${res.Rrcd_Ohm}Ω`} color="#f59e0b" />
+                      <ResistorV x={814} y={yComp} label="" color="#f59e0b" />
+                      <text
+                        x="805"
+                        y={isCDR ? 240 : 226}
+                        textAnchor="end"
+                        fill="#f59e0b"
+                        fontSize="9"
+                        fontWeight="bold"
+                      >
+                        {`Rrcd=${res.Rrcd_Ohm}Ω`}
+                      </text>
                       <line x1="814" y1={yComp + 24} x2="814" y2={310} stroke="currentColor" strokeWidth="1.4" />
                       <line x1="854" y1={yBar} x2="854" y2={yComp - 22} stroke="currentColor" strokeWidth="1.4" />
-                      <CapacitorV x={854} y={yComp} label={`Crcd=${res.Crcd_nF}nF`} color="#38bdf8" />
+                      {showSecSnubber ? (
+                        <>
+                          <CapacitorV x={854} y={yComp} label="" color="#38bdf8" />
+                          <text x="862" y="220" fill="#38bdf8" fontSize="9" fontWeight="bold">
+                            {`Crcd=${res.Crcd_nF}nF`}
+                          </text>
+                        </>
+                      ) : (
+                        <CapacitorV x={854} y={yComp} label={`Crcd=${res.Crcd_nF}nF`} color="#38bdf8" />
+                      )}
                       <line x1="854" y1={yComp + 22} x2="854" y2={310} stroke="currentColor" strokeWidth="1.4" />
                       <circle cx="814" cy="310" r="2.5" fill="#f59e0b" />
                       <circle cx="854" cy="310" r="2.5" fill="#38bdf8" />
@@ -1228,7 +1287,7 @@ const DcDcSchematicSvgContent: React.FC<{
             {showSecSnubber && (
               <g>
                 {(() => {
-                  const snubX = showSecRcdClamp ? 884 : 836;
+                  const snubX = showSecRcdClamp ? 900 : 836;
                   const tapY = isCT ? 105 : isCDR ? 160 : 85;
                   return (
                     <>
@@ -1272,7 +1331,7 @@ const DcDcSchematicSvgContent: React.FC<{
                 ) : (
                   <>
                     <InductorH
-                      x={918}
+                      x={914}
                       y={105}
                       label={`Lo=${effectivePassives.Lo_uH}µH`}
                       sublabel={`ΔIL=${res.deltaIout_net_A.toFixed(1)}A`}
@@ -1283,40 +1342,40 @@ const DcDcSchematicSvgContent: React.FC<{
               </>
             )}
 
-            <line x1="942" y1="105" x2="1105" y2="105" stroke="#f59e0b" strokeWidth="2" />
+            <line x1="938" y1="105" x2="1080" y2="105" stroke="#f59e0b" strokeWidth="2" />
 
             {/* Hybrid Parallel Output Capacitor Bank Cout (e.g. 3× Electrolytic + 2× MLCC) */}
             <HybridCapBankSvg
               units={coutUnits}
-              xStart={960}
-              xEnd={1074}
+              xStart={964}
+              xEnd={1058}
               yTop={105}
               yBot={310}
               summaryText={`Cout: ${coutSol.summaryLabel} (${coutSol.totalCapEff_uF.toFixed(0)}µF, ESR=${coutSol.esrEffAtFsw_mOhm.toFixed(1)}mΩ)`}
               summaryY={330}
               accentColor="#10b981"
             />
-            <GroundSymbol x={1017} y={310} />
+            <GroundSymbol x={1011} y={310} />
 
             {/* Load Resistor R_load */}
-            <line x1="1105" y1="105" x2="1105" y2="178" stroke="currentColor" strokeWidth="1.7" />
+            <line x1="1080" y1="105" x2="1080" y2="178" stroke="currentColor" strokeWidth="1.7" />
             <ResistorV
-              x={1105}
+              x={1080}
               y={202}
               label={`Vout=${state.Vout_V}V`}
               sublabel={`Iout=${res.Iout_total_A.toFixed(1)}A (${(state.Pout_W / 1e3).toFixed(2)}kW)`}
               color="#f59e0b"
             />
-            <line x1="1105" y1="226" x2="1105" y2="310" stroke="currentColor" strokeWidth="1.7" />
-            <circle cx="1105" cy="105" r="3.5" fill="#f59e0b" />
-            <circle cx="1105" cy="310" r="3" fill="#10b981" />
+            <line x1="1080" y1="226" x2="1080" y2="310" stroke="currentColor" strokeWidth="1.7" />
+            <circle cx="1080" cy="105" r="3.5" fill="#f59e0b" />
+            <circle cx="1080" cy="310" r="3" fill="#10b981" />
 
             {/* ============================================================== */}
             {/* 7. CLOSED-LOOP CONTROL & MODULATION HARDWARE OVERLAY           */}
             {/* ============================================================== */}
             {/* Feedback sense dashed paths from Vout and Current / Charge sensor */}
             <path
-              d="M 1105 105 L 1165 105 L 1165 435 L 785 435"
+              d="M 1080 105 L 1175 105 L 1175 435 L 785 435"
               fill="none"
               stroke="#10b981"
               strokeWidth="1.3"
@@ -1327,25 +1386,39 @@ const DcDcSchematicSvgContent: React.FC<{
             </text>
 
             {/* Secondary Output Current Sense Shunt / Sensor */}
-            <circle cx="948" cy="105" r="5" fill="none" stroke="#f59e0b" strokeWidth="1.4" />
-            <text x="948" y="96" textAnchor="middle" fill="#fcd34d" fontSize="7.2" fontWeight="bold">
+            <circle cx="954" cy="105" r="5" fill="none" stroke="#f59e0b" strokeWidth="1.4" />
+            <text x="954" y="96" textAnchor="middle" fill="#fcd34d" fontSize="7.2" fontWeight="bold">
               Iout CT
             </text>
 
             {/* Primary Current / Charge Sense Node */}
-            <circle cx="342" cy="172" r="7" fill="none" stroke="#38bdf8" strokeWidth="1.5" />
+            <circle cx="312" cy="172" r="7" fill="none" stroke="#38bdf8" strokeWidth="1.5" />
             <path
-              d="M 342 179 L 342 435 L 430 435"
+              d="M 312 179 L 312 435 L 430 435"
               fill="none"
               stroke="#38bdf8"
               strokeWidth="1.3"
               strokeDasharray="4 3"
             />
-            <text x="348" y="395" fill="#38bdf8" fontSize="8.5">
-              {state.controlType === 'charge-control'
-                ? `∫i_r dt (Vth=${res.Vth_charge_V.toFixed(1)}V)`
-                : `I_pri CT (Rs=${state.Rsense_mOhm}mΩ)`}
-            </text>
+            {state.controlType === 'charge-control' ? (
+              <>
+                <text x="318" y="384" fill="#38bdf8" fontSize="8.5">
+                  ∫i_r dt Sense
+                </text>
+                <text x="318" y="395" fill="#7dd3fc" fontSize="8">
+                  (Vth={res.Vth_charge_V.toFixed(1)}V)
+                </text>
+              </>
+            ) : (
+              <>
+                <text x="318" y="384" fill="#38bdf8" fontSize="8.5">
+                  I_pri CT
+                </text>
+                <text x="318" y="395" fill="#7dd3fc" fontSize="8">
+                  (Rs={state.Rsense_mOhm}mΩ)
+                </text>
+              </>
+            )}
 
             {/* Gate Drive Output Path back to Primary & SR Switches */}
             <path
@@ -1355,10 +1428,11 @@ const DcDcSchematicSvgContent: React.FC<{
               strokeWidth="1.3"
               strokeDasharray="4 3"
             />
-            <text x="235" y="407" fill="#06b6d4" fontSize="8.5">
-              {isLLC
-                ? `PFM Gate Drive (fsw=${state.fsw_kHz}kHz)`
-                : `Phase-Shift PWM φ=${res.phaseShift_deg.toFixed(1)}° (Deff=${res.Deff_nom.toFixed(3)})`}
+            <text x="218" y="404" textAnchor="end" fill="#06b6d4" fontSize="8.5">
+              {isLLC ? 'PFM Gate Drive' : `Phase-Shift PWM φ=${res.phaseShift_deg.toFixed(1)}°`}
+            </text>
+            <text x="218" y="415" textAnchor="end" fill="#67e8f9" fontSize="8">
+              {isLLC ? `(fsw=${state.fsw_kHz}kHz)` : `(Deff=${res.Deff_nom.toFixed(3)})`}
             </text>
 
             {/* Controller Hardware Block */}
@@ -1409,7 +1483,7 @@ export const DcDcSchematicSvg: React.FC<{
 }> = ({ res, svgRef }) => (
   <svg
     ref={svgRef}
-    viewBox="0 0 1190 510"
+    viewBox="0 0 1205 510"
     className="w-full h-auto font-mono select-none text-slate-300"
   >
     <defs>
@@ -1417,8 +1491,8 @@ export const DcDcSchematicSvg: React.FC<{
         <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#1e293b" strokeWidth="0.7" />
       </pattern>
     </defs>
-    <rect width="1190" height="510" fill="#090D16" rx="6" />
-    <rect width="1190" height="510" fill="url(#dcdc-cad-grid)" rx="6" />
+    <rect width="1205" height="510" fill="#090D16" rx="6" />
+    <rect width="1205" height="510" fill="url(#dcdc-cad-grid)" rx="6" />
     <DcDcSchematicSvgContent res={res} />
   </svg>
 );
@@ -1775,15 +1849,15 @@ const AcDcSchematicSvgContent: React.FC<{
               Cx1.2
             </text>
 
-            {/* Bleeder Resistor R_bleed across Cx1 at x=112 */}
-            <line x1="112" y1="115" x2="112" y2="170" stroke="#64748b" strokeWidth="1.2" strokeDasharray="2 2" />
-            <rect x="106" y="170" width="12" height="36" rx="2" fill="#14171f" stroke="#64748b" strokeWidth="1.3" />
-            <text x="112" y="191" textAnchor="middle" fill="#94a3b8" fontSize="6.5">
+            {/* Bleeder Resistor R_bleed across Cx1 at x=119 */}
+            <line x1="119" y1="115" x2="119" y2="170" stroke="#64748b" strokeWidth="1.2" strokeDasharray="2 2" />
+            <rect x="113" y="170" width="12" height="36" rx="2" fill="#14171f" stroke="#64748b" strokeWidth="1.3" />
+            <text x="119" y="191" textAnchor="middle" fill="#94a3b8" fontSize="6.5">
               Rb
             </text>
-            <line x1="112" y1="206" x2="112" y2="265" stroke="#64748b" strokeWidth="1.2" strokeDasharray="2 2" />
-            <circle cx="112" cy="115" r="2.2" fill="#64748b" />
-            <circle cx="112" cy="265" r="2.2" fill="#64748b" />
+            <line x1="119" y1="206" x2="119" y2="265" stroke="#64748b" strokeWidth="1.2" strokeDasharray="2 2" />
+            <circle cx="119" cy="115" r="2.2" fill="#64748b" />
+            <circle cx="119" cy="265" r="2.2" fill="#64748b" />
 
             {/* Coupled Common-Mode Choke L_CM (x=128..164) on Line (y=115) & Neutral (y=265) */}
             <path
@@ -2258,7 +2332,7 @@ const AcDcSchematicSvgContent: React.FC<{
             <text x="875" y="48" fill="#f59e0b" fontSize="8" fontWeight="bold">
               +VDC_BUS ({state.Vdc_bus_V}V)
             </text>
-            <text x="875" y="298" fill="#10b981" fontSize="8" fontWeight="bold">
+            <text x="805" y="298" fill="#10b981" fontSize="8" fontWeight="bold">
               DC_RTN / STAR_GND
             </text>
 
@@ -2270,7 +2344,7 @@ const AcDcSchematicSvgContent: React.FC<{
               yTop={55}
               yBot={305}
               summaryText={`ESR=${cdcSol.esrEffAtFsw_mOhm.toFixed(1)}mΩ · Tc=${res.capHotspot_C.toFixed(0)}°C`}
-              summaryY={295}
+              summaryY={336}
               accentColor="#10b981"
             />
             <GroundSymbol x={962} y={305} />
@@ -3203,7 +3277,7 @@ export const CombinedSystemSchematicView: React.FC<{
         <div style={{ width: reportOnly ? '100%' : `${zoom}%`, minWidth: !reportOnly && zoom > 100 ? '960px' : undefined }} className="mx-auto">
           <svg
             ref={svgRef}
-            viewBox="0 0 1190 1135"
+            viewBox="0 0 1205 1135"
             className="w-full h-auto font-mono select-none text-slate-300"
           >
             <defs>
@@ -3211,14 +3285,14 @@ export const CombinedSystemSchematicView: React.FC<{
                 <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#1e293b" strokeWidth="0.7" />
               </pattern>
             </defs>
-            <rect width="1190" height="1135" fill="#090D16" rx="6" />
-            <rect width="1190" height="1135" fill="url(#comb-cad-grid)" rx="6" />
+            <rect width="1205" height="1135" fill="#090D16" rx="6" />
+            <rect width="1205" height="1135" fill="url(#comb-cad-grid)" rx="6" />
 
             {/* STAGE 1 ENCLOSURE: EXACT REAL AC-DC PFC CIRCUIT (EMI + CTs + TOPOLOGY + C_DC + CONTROL) */}
             <rect
               x="8"
               y="18"
-              width="1174"
+              width="1189"
               height="462"
               rx="6"
               fill="#14171f"
@@ -3282,8 +3356,8 @@ export const CombinedSystemSchematicView: React.FC<{
               strokeWidth="1.8"
               strokeDasharray="4 3"
             />
-            <text x="852" y="765" fill={sharedMcu ? '#6ee7b7' : '#fcd34d'} fontSize="7.5" transform="rotate(90, 852, 765)">
-              {sharedMcu ? 'Shared MCU Internal Sync + Vdc_ff' : 'Isolated PG_OK + Fault_Trip Link'}
+            <text x="792" y="1006" fill={sharedMcu ? '#6ee7b7' : '#fcd34d'} fontSize="7.5">
+              {sharedMcu ? 'Shared MCU Sync + Vdc_ff' : 'Isolated PG_OK + Fault_Trip'}
             </text>
 
             {sharedMcu ? (
@@ -3329,7 +3403,7 @@ export const CombinedSystemSchematicView: React.FC<{
             <rect
               x="8"
               y="568"
-              width="1174"
+              width="1189"
               height="504"
               rx="6"
               fill="#14171f"
@@ -3347,7 +3421,7 @@ export const CombinedSystemSchematicView: React.FC<{
             </g>
 
             {/* SYSTEM-WIDE TELEMETRY FOOTER BAR */}
-            <rect x="8" y="1080" width="1174" height="46" rx="6" fill="#14171f" stroke="#06b6d4" strokeWidth="1.5" />
+            <rect x="8" y="1080" width="1189" height="46" rx="6" fill="#14171f" stroke="#06b6d4" strokeWidth="1.5" />
             <text x="595" y="1099" textAnchor="middle" fill="#06b6d4" fontSize="10" fontWeight="bold">
               COMBINED 2-STAGE POWER SYSTEM ({sharedMcu ? 'SAME SHARED MCU' : 'SEPARATE MCUs'}): {acdcState.Vac_rms_V}Vrms AC → {acdcState.Vdc_bus_V}V DC-LINK → {dcdcState.Vout_V}Vdc ({dcdcState.Pout_W}W)
             </text>
