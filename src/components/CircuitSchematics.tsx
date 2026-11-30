@@ -831,64 +831,72 @@ const DcDcSchematicSvgContent: React.FC<{
               </>
             ) : (
               <>
-                {/* PSFB Series L_lk + Optional Primary Clamping Diodes Dc1 / Dc2 or Active Clamp */}
-                <line x1="175" y1="172" x2="386" y2="172" stroke="#38bdf8" strokeWidth="1.8" />
+                {/* PSFB Series L_lk + Optional Primary Clamping Diodes Dc1 / Dc2 or Active Clamp + DC-Blocking Cap C_blk */}
+                <line x1="175" y1="172" x2="342" y2="172" stroke="#38bdf8" strokeWidth="1.8" />
                 <InductorH
-                  x={410}
+                  x={366}
                   y={172}
                   label={`Llk=${effectivePassives.Llk_uH}µH`}
                   sublabel={`ΔD=${(res.Dloss_nom * 100).toFixed(1)}%`}
                   color="#38bdf8"
                 />
-                <line x1="434" y1="172" x2="555" y2="172" stroke="#38bdf8" strokeWidth="1.8" />
+                <line x1="390" y1="172" x2="476" y2="172" stroke="#38bdf8" strokeWidth="1.8" />
+                <CapacitorH
+                  x={492}
+                  y={172}
+                  label={`Cblk=${effectivePassives.Cblk_uF}µF`}
+                  sublabel="DC Block"
+                  color="#f59e0b"
+                />
+                <line x1="508" y1="172" x2="555" y2="172" stroke="#38bdf8" strokeWidth="1.8" />
 
                 {state.clampVariant === 'pri-diode-clamp' && (
                   <g>
-                    {/* Connect top/bottom rails to clamping diodes Dc1 & Dc2 at x=478 */}
-                    <line x1="275" y1="60" x2="478" y2="60" stroke="currentColor" strokeWidth="1.5" />
-                    <line x1="275" y1="310" x2="478" y2="310" stroke="currentColor" strokeWidth="1.5" />
-                    <line x1="478" y1="60" x2="478" y2="96" stroke="currentColor" strokeWidth="1.5" />
-                    <DiodeSymbol x={478} y={114} dir="up" isSchottky label="Dc1" sublabel={res.priClampDiode.mpn} color="#f59e0b" labelSide="left" />
-                    <line x1="478" y1="132" x2="478" y2="232" stroke="currentColor" strokeWidth="1.5" />
-                    <DiodeSymbol x={478} y={250} dir="up" isSchottky label="Dc2" sublabel={res.priClampDiode.mpn} color="#f59e0b" labelSide="left" />
-                    <line x1="478" y1="268" x2="478" y2="310" stroke="currentColor" strokeWidth="1.5" />
-                    <circle cx="478" cy="172" r="3.5" fill="#f59e0b" />
+                    {/* Connect top/bottom rails to clamping diodes Dc1 & Dc2 at x=420 (pri_lk before Cblk) */}
+                    <line x1="275" y1="60" x2="420" y2="60" stroke="currentColor" strokeWidth="1.5" />
+                    <line x1="275" y1="310" x2="420" y2="310" stroke="currentColor" strokeWidth="1.5" />
+                    <line x1="420" y1="60" x2="420" y2="96" stroke="currentColor" strokeWidth="1.5" />
+                    <DiodeSymbol x={420} y={114} dir="up" isSchottky label="Dc1" sublabel={res.priClampDiode.mpn} color="#f59e0b" labelSide="left" />
+                    <line x1="420" y1="132" x2="420" y2="232" stroke="currentColor" strokeWidth="1.5" />
+                    <DiodeSymbol x={420} y={250} dir="up" isSchottky label="Dc2" sublabel={res.priClampDiode.mpn} color="#f59e0b" labelSide="left" />
+                    <line x1="420" y1="268" x2="420" y2="310" stroke="currentColor" strokeWidth="1.5" />
+                    <circle cx="420" cy="172" r="3.5" fill="#f59e0b" />
                   </g>
                 )}
 
                 {state.clampVariant === 'active-clamp' && (
                   <g>
-                    {/* Active Clamp Qcl + Ccl wired from pri_lk (478, 172) to +Vin rail (y=60) */}
-                    <line x1="275" y1="60" x2="478" y2="60" stroke="currentColor" strokeWidth="1.5" />
-                    <line x1="478" y1="60" x2="478" y2="76" stroke="currentColor" strokeWidth="1.5" />
-                    <MosfetSymbol x={478} y={96} label="Qcl" sublabel="Active" color="#38bdf8" scale={0.78} />
-                    <line x1="478" y1="114" x2="478" y2="124" stroke="currentColor" strokeWidth="1.5" />
+                    {/* Active Clamp Qcl + Ccl wired from pri_lk (420, 172) to +Vin rail (y=60) */}
+                    <line x1="275" y1="60" x2="420" y2="60" stroke="currentColor" strokeWidth="1.5" />
+                    <line x1="420" y1="60" x2="420" y2="76" stroke="currentColor" strokeWidth="1.5" />
+                    <MosfetSymbol x={420} y={96} label="Qcl" sublabel="Active" color="#38bdf8" scale={0.78} />
+                    <line x1="420" y1="114" x2="420" y2="124" stroke="currentColor" strokeWidth="1.5" />
                     <CapacitorV
-                      x={478}
+                      x={420}
                       y={146}
                       label="Ccl"
                       sublabel={`${res.Cclamp_nF.toFixed(0)}nF`}
                       color="#38bdf8"
                     />
-                    <line x1="478" y1="168" x2="478" y2="172" stroke="currentColor" strokeWidth="1.5" />
-                    <circle cx="478" cy="172" r="3.5" fill="#38bdf8" />
+                    <line x1="420" y1="168" x2="420" y2="172" stroke="currentColor" strokeWidth="1.5" />
+                    <circle cx="420" cy="172" r="3.5" fill="#38bdf8" />
                   </g>
                 )}
               </>
             )}
 
             {/* Shunt Magnetizing Inductance Lm across Transformer Primary */}
-            <line x1="522" y1="172" x2="522" y2="180" stroke="#a855f7" strokeWidth="1.4" />
+            <line x1="528" y1="172" x2="528" y2="180" stroke="#a855f7" strokeWidth="1.4" />
             <path
-              d="M 522 180 a 4 4 0 0 1 0 8 a 4 4 0 0 1 0 8 a 4 4 0 0 1 0 8 a 4 4 0 0 1 0 8"
+              d="M 528 180 a 4 4 0 0 1 0 8 a 4 4 0 0 1 0 8 a 4 4 0 0 1 0 8 a 4 4 0 0 1 0 8"
               fill="none"
               stroke="#a855f7"
               strokeWidth="1.5"
             />
-            <line x1="522" y1="212" x2="522" y2="212" stroke="#a855f7" strokeWidth="1.4" />
-            <circle cx="522" cy="172" r="2.5" fill="#a855f7" />
-            <circle cx="522" cy="212" r="2.5" fill="#a855f7" />
-            <text x="515" y="198" textAnchor="end" fill="#c084fc" fontSize="8.5">
+            <line x1="528" y1="212" x2="528" y2="212" stroke="#a855f7" strokeWidth="1.4" />
+            <circle cx="528" cy="172" r="2.5" fill="#a855f7" />
+            <circle cx="528" cy="212" r="2.5" fill="#a855f7" />
+            <text x="528" y="224" textAnchor="middle" fill="#c084fc" fontSize="8.5">
               Lm={state.Lm_uH}µH
             </text>
 
