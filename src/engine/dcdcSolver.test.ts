@@ -2253,11 +2253,10 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
   }
 
   const ipp = generateManufacturerMosfetSubckt(ippDev, 1);
-  assert.ok(ipp.spiceText.includes('.SUBCKT IPP110N20N3_L0 drain gate source'), 'IPP110N20N3 keeps verbatim L0 subckt');
+  assert.ok(ipp.spiceText.includes('.SUBCKT IPP110N20N3_L0 drain gate source'), 'IPP110N20N3 keeps L0 subckt');
   assert.ok(ipp.spiceText.includes('.MODEL DMOS NMOS ( KP=330.6  VTO=3.9  THETA=0  VMAX=1.5e5  ETA=0.004  LEVEL=3)'));
-  assert.ok(ipp.spiceText.includes('Maux      g2   c    a    a   sw'));
-  assert.ok(ipp.spiceText.includes('Cox       b    d2   0.8n'));
-  assert.ok(!ipp.spiceText.includes('C_GDMIN'), 'IPP110N20N3 must not replace manufacturer Cgd network');
+  assert.ok(ipp.spiceText.includes('Rlg    gate   g1   1.0') && ipp.spiceText.includes('Rld    drain  d1   1.0') && ipp.spiceText.includes('Rls    source s1   1.0'), 'IPP110N20N3 damps Lg/Ld/Ls with 1.0 Ohm');
+  assert.ok(ipp.spiceText.includes('.MODEL     DGD_S  D(') && ipp.spiceText.includes('R_DG_DC g2   d2    10Meg'), 'IPP110N20N3 uses smooth DGD_S Cgd + DC convergence bleed');
 
   // Shared tech_sicmos_L0 is deduplicated cleanly when primary and secondary both use CoolSiC 650V
   const deduped = dedupeSpiceSubcktBlocks([
@@ -2276,16 +2275,22 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
 
     assert.ok(qsp.qschContent.includes('R_G1') && qsp.qschContent.includes('R_G2'), `${preset.id} .qsch has external series R_G1/R_G2`);
     assert.ok(qsp.cblockQschContent.includes('R_G1') && qsp.cblockQschContent.includes('R_G2'), `${preset.id} _cblock.qsch has external series R_G1/R_G2`);
-    assert.ok(qsp.qschContent.includes('reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2'), `${preset.id} .qsch enables trapezoidal convergence options`);
-    assert.ok(qsp.cblockQschContent.includes('reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2'), `${preset.id} _cblock.qsch enables trapezoidal convergence options`);
+    assert.ok(qsp.qschContent.includes('C_SWA') && qsp.qschContent.includes('C_SWB'), `${preset.id} .qsch includes C_SWA/C_SWB switch-node parasitics`);
+    assert.ok(!qsp.qschContent.includes('cshunt='), `${preset.id} .qsch omits cshunt so CoolSiC RDIBL1/2 nodes stay uncorrupted`);
+    assert.ok(!qsp.cblockQschContent.includes('cshunt='), `${preset.id} _cblock.qsch omits cshunt`);
+    assert.ok(qsp.qschContent.includes('reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7'), `${preset.id} .qsch enables Gear convergence options`);
+    assert.ok(qsp.cblockQschContent.includes('reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7'), `${preset.id} _cblock.qsch enables Gear convergence options`);
     assert.ok(qsp.qschContent.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'), `${preset.id} .qsch zeroes tank nodes in .ic`);
     assert.ok(qsp.cblockQschContent.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'), `${preset.id} _cblock.qsch zeroes tank nodes in .ic`);
     assert.ok(qsp.cppContent.includes('last_sample_idx') && qsp.cppContent.includes('pwm_trapezoid') && qsp.cppContent.includes('Trunc'), `${preset.id} _ctrl.cpp is rejected-step-safe with trapezoidal edges & edge-aware Trunc`);
     assert.ok(cir.includes('R_G1 g_q1_drv g_q1 4.7'), `${preset.id} .cir has external series R_G1`);
-    assert.ok(cir.includes('reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2'), `${preset.id} .cir enables trapezoidal convergence options`);
+    assert.ok(cir.includes('C_SWA sw_a 0 100p') && cir.includes('C_SWB sw_b 0 100p'), `${preset.id} .cir includes C_SWA/C_SWB`);
+    assert.ok(!cir.includes('cshunt='), `${preset.id} .cir omits cshunt`);
+    assert.ok(cir.includes('reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7'), `${preset.id} .cir enables Gear convergence options`);
     assert.ok(cir.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'), `${preset.id} .cir zeroes tank nodes in .ic`);
     assert.ok(asc.includes('PULSE(0 {VGS_DRV}'), `${preset.id} .asc uses parameterized {VGS_DRV}`);
-    assert.ok(asc.includes('method=trap trtol=2') && asc.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'), `${preset.id} .asc enables trap + tank .ic`);
+    assert.ok(asc.includes('C_SWA') && asc.includes('C_SWB'), `${preset.id} .asc includes C_SWA/C_SWB`);
+    assert.ok(!asc.includes('cshunt=') && asc.includes('method=gear trtol=7') && asc.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'), `${preset.id} .asc enables Gear without cshunt + tank .ic`);
     if (!res.isLLC) {
       assert.ok(qsp.qschContent.includes('tanh(60*('), `${preset.id} .qsch uses sharp tanh(60) PSFB phase-shift gates`);
       assert.ok(qsp.qschContent.includes('idt(V(ref_node)-V(fb_node))'), `${preset.id} .qsch B_COMP has integral action`);
@@ -2294,9 +2299,10 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
     }
     if (preset.state.rectMode === 'sync-fet') {
       assert.ok(qsp.qschContent.includes('R_GSR1') && qsp.qschContent.includes('R_GSR2'), `${preset.id} .qsch has external series R_GSR1/2`);
+      assert.ok(qsp.qschContent.includes('R_SENSE_P') && qsp.qschContent.includes('C_SENSE_P'), `${preset.id} .qsch has RC sense filter on B_GSR inputs`);
       assert.ok(qsp.qschContent.includes('tanh(120*(') && qsp.qschContent.includes('-0.010))'), `${preset.id} .qsch uses chatter-free V_SD SR gate drive tanh(120*(...-0.010))`);
-      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 4.7') && cir.includes('tanh(120*('), `${preset.id} .cir has external series R_GSR1 + tanh(120)`);
-      assert.ok(asc.includes('tanh(120*(') && asc.includes('-0.010))'), `${preset.id} .asc uses tanh(120*(...-0.010)) SR gate drive`);
+      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 4.7') && cir.includes('R_SENSE_P') && cir.includes('tanh(120*('), `${preset.id} .cir has external series R_GSR1 + RC sense filter + tanh(120)`);
+      assert.ok(asc.includes('R_SENSE_P') && asc.includes('C_SENSE_P') && asc.includes('tanh(120*(') && asc.includes('-0.010))'), `${preset.id} .asc uses RC sense filter + tanh(120*(...-0.010)) SR gate drive`);
     }
     assert.deepEqual(findQspiceComponentOverlaps(qsp.qschContent), [], `${preset.id} .qsch zero overlaps`);
     assert.deepEqual(findQspiceWirePinCollisions(qsp.qschContent), [], `${preset.id} .qsch zero wire-pin collisions`);
@@ -2336,7 +2342,7 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
   assert.ok(sicSrQsp.qschContent.includes('V=15*0.5*(1+tanh(120*('), 'SiC SR SCTW90N65G2V uses 15V gate drive');
 });
 
-test('Combined & AC-DC QSPICE/SPICE/LTspice exports carry trapezoidal solver options, tank .ic zeroing, and Rsense normalization', () => {
+test('Combined & AC-DC QSPICE/SPICE/LTspice exports carry Gear solver options without cshunt, tank .ic zeroing, and Rsense normalization', () => {
   const acState = ACDC_PRESETS[0].state;
   const acRes = solveAcDcDesign(acState);
   const dcState = DCDC_PRESETS[0].state;
@@ -2345,19 +2351,19 @@ test('Combined & AC-DC QSPICE/SPICE/LTspice exports carry trapezoidal solver opt
   const acQsp = generateAcDcQspiceBundle(acState, acRes, 20);
   const acCir = generateAcDcSpiceNetlist(acState, acRes, 20);
   const acAsc = generateAcDcLtspiceAsc(acState, acRes, 20);
-  assert.ok(acQsp.qschContent.includes('method=trap trtol=2'));
-  assert.ok(acQsp.cblockQschContent.includes('method=trap trtol=2'));
-  assert.ok(acCir.includes('method=trap trtol=2'));
-  assert.ok(acAsc.includes('method=trap trtol=2'));
+  assert.ok(acQsp.qschContent.includes('method=gear trtol=7') && !acQsp.qschContent.includes('cshunt='));
+  assert.ok(acQsp.cblockQschContent.includes('method=gear trtol=7') && !acQsp.cblockQschContent.includes('cshunt='));
+  assert.ok(acCir.includes('method=gear trtol=7') && !acCir.includes('cshunt='));
+  assert.ok(acAsc.includes('method=gear trtol=7') && !acAsc.includes('cshunt='));
 
   const combQsp = generateCombinedSystemQspiceBundle(acState, acRes, dcState, dcRes, true, 20);
   const combCir = generateCombinedSystemSpiceNetlist(acState, acRes, dcState, dcRes, true, 20);
   const combAsc = generateCombinedSystemLtspiceAsc(acState, acRes, dcState, dcRes, true, 20);
   assert.ok(combQsp.qschContent.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'));
-  assert.ok(combQsp.qschContent.includes('method=trap trtol=2'));
+  assert.ok(combQsp.qschContent.includes('method=gear trtol=7') && !combQsp.qschContent.includes('cshunt='));
   assert.ok(combCir.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'));
-  assert.ok(combCir.includes('B_DCMD') && combCir.includes('method=trap trtol=2'));
-  assert.ok(combAsc.includes('{TDEAD_DC}') && combAsc.includes('{D_INIT_DC}'));
+  assert.ok(combCir.includes('B_DCMD') && combCir.includes('method=gear trtol=7') && !combCir.includes('cshunt='));
+  assert.ok(combAsc.includes('{TDEAD_DC}') && combAsc.includes('{D_INIT_DC}') && combAsc.includes('method=gear trtol=7'));
   assert.ok(combAsc.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'));
 
   const clamped = normalizeImportedDcDcState({ Rsense_mOhm: -5, Vgs_drive_V: 99 });
