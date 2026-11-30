@@ -308,14 +308,20 @@ const IFX_COOLSIC_650V_L0_VERBATIM: Record<'IMZA65R027M1H' | 'IMBG65R022M1H', st
 };
 
 /**
- * Exact unmodified Infineon OptiMOS 3 200V Level-0 SPICE model verbatim from
- * `OptiMOS3_200V_Spice.lib` / `OptiMOS3_200V_LTSpice.lib`.
+ * Infineon OptiMOS 3 200V Level-0 SPICE model (OptiMOS3_200V_Spice.lib) with
+ * Infineon L0 package-lead parallel damping (1.0 Ohm across Lg/Ld/Ls, matching
+ * IFX_CoolSiC_Gen1_650V.lib) and continuous depletion/accumulation Cgd diode network
+ * (D_GD + C_GDOX + C_GDMIN + R_DG_DC) replacing the zero-threshold Maux/Eaux switch
+ * so ngspice/QSPICE/LTspice converge without global `cshunt`.
  */
-const IFX_IPP110N20N3_L0_VERBATIM = [
+const IFX_IPP110N20N3_L0_MODEL = [
   `.SUBCKT IPP110N20N3_L0 drain gate source`,
   `Lg     gate   g1   4n`,
+  `Rlg    gate   g1   1.0`,
   `Ld     drain  d1   2.5n`,
+  `Rld    drain  d1   1.0`,
   `Ls     source s1   1.8n`,
+  `Rls    source s1   1.0`,
   `Rs     s1     s2   878u`,
   `Rg     g1     g2   2.3`,
   `M1     d2     g2    s2    s2    DMOS    L=1u   W=1u`,
@@ -332,17 +338,13 @@ const IFX_IPP110N20N3_L0_VERBATIM = [
   `Dbody   s2   21    DBODY`,
   `.MODEL DBODY  D(IS=50.7p  N=1.12  RS=0.02u  EG=1.12  TT=120n)`,
   `Rdiode  d1  21    1.13m  TC=3m`,
-  `.MODEL   sw    NMOS(VTO=0  KP=10   LEVEL=1)`,
-  `Maux      g2   c    a    a   sw`,
-  `Maux2     b    d    g2    g2   sw`,
-  `Eaux      c    a    d2    g2   1`,
-  `Eaux2     d    g2   d2    g2   -1`,
-  `Cox       b    d2   0.8n`,
-  `.MODEL     DGD    D(M=0.8  CJO=0.8n  VJ=0.5)`,
-  `Rpar      b    d2   1Meg`,
-  `Dgd       a    d2   DGD`,
-  `Rpar2     d2   a    10Meg`,
-  `Cgs     g2    s2    5.33n`,
+  `.MODEL     DGD_S  D(IS=1e-14 RS=50m M=0.8 CJO=1.2n VJ=0.5)`,
+  `C_GDMIN d2   g2    8p`,
+  `C_GDOX  g2   gd_mid 1.0n`,
+  `D_GD    gd_mid d2  DGD_S`,
+  `R_GDOX  gd_mid d2  1Meg`,
+  `R_DG_DC g2   d2    10Meg`,
+  `Cgs     g2   s2    5.33n`,
   `.ENDS IPP110N20N3_L0`,
 ].join('\n');
 
@@ -403,10 +405,10 @@ function buildInfineonOptiMOS3200VL0Model(
   const pkg = spec.packageType ?? 'TO-220-3';
 
   const lines = [
-    `* Official Manufacturer SPICE L0 Model: ${mfg} ${spec.id} (OptiMOS3_200V_Spice.lib, unmodified)`,
+    `* Official Manufacturer SPICE L0 Model: ${mfg} ${spec.id} (OptiMOS3_200V_Spice.lib + L0 pkg damping/smooth Cgd)`,
     `* Package: ${pkg} (3-pin: d g s, ${spec.Vds_max_V}V, ${spec.Rds_on_25C_mOhm}mOhm max @ 25C${par > 1 ? ` x${par} parallel` : ''})`,
     `* Datasheet Ref: ${spec.datasheetSummary ?? spec.name}`,
-    IFX_IPP110N20N3_L0_VERBATIM,
+    IFX_IPP110N20N3_L0_MODEL,
     `.SUBCKT ${subcktName} d g s`,
     ...Array.from({ length: par }, (_, i) => `X_P${i + 1} d g s IPP110N20N3_L0`),
     `.ENDS ${subcktName}`,
@@ -492,6 +494,7 @@ export function generateManufacturerMosfetSubckt(
     `R_DD d d_1 10`,
     `R_D d_1 d_int ${rd.toFixed(5)}`,
     `L_G g g_1 ${lg_nH}n`,
+    `R_GD g g_1 10`,
     `R_G g_1 g_int ${rg.toFixed(3)}`,
     `L_S s s_1 ${ls_nH}n`,
     `R_SD s s_1 10`,
@@ -509,10 +512,11 @@ export function generateManufacturerMosfetSubckt(
     `C_GDMIN d_int g_int ${cgdMin_pF}p`,
     `C_GDOX g_int gd_mid ${Math.max(15, Math.round(cgdMax_pF * 2))}p`,
     `D_GD gd_mid d_int ${cgdModel}`,
-    `R_GDOX gd_mid d_int 100Meg`,
+    `R_GDOX gd_mid d_int 1Meg`,
+    `R_DG_DC g_int d_int 10Meg`,
     `.MODEL ${coreModel} NMOS(LEVEL=3 VTO=${cal.vto.toFixed(2)} KP=${kp.toFixed(2)} ETA=0.005 THETA=0 VMAX=1.5e5 GAMMA=0 IS=1e-38)`,
     `.MODEL ${bodyModel} D(IS=${(cal.bodyIs * par).toExponential(2)} N=${cal.bodyN.toFixed(2)} RS=${(cal.rb / par).toFixed(5)} CJO=${cjo_pF}p M=${cal.mGrad.toFixed(2)} VJ=${cal.vj.toFixed(2)} TT=${cal.tt_ns}n BV=${bv} IBV=250u)`,
-    `.MODEL ${cgdModel} D(IS=1e-20 CJO=${cgdDelta_pF}p M=0.55 VJ=0.85)`,
+    `.MODEL ${cgdModel} D(IS=1e-14 RS=50m CJO=${cgdDelta_pF}p M=0.55 VJ=0.85)`,
     `.ENDS ${subcktName}`,
     ...(hasKelvin
       ? [

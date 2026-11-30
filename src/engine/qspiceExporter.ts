@@ -1042,6 +1042,9 @@ function buildDcDcSrGateDriveQschLines(
   const secP = `sec_p${suffix}`;
   const secN = `sec_n${suffix}`;
   const vRectSec = `v_rect_sec${suffix}`;
+  const secPs = `sec_p_s${suffix}`;
+  const secNs = `sec_n_s${suffix}`;
+  const vRectSecs = `v_rect_sec_s${suffix}`;
   const gsr1 = `gsr1${suffix}`;
   const gsr2 = `gsr2${suffix}`;
   const gsr3 = `gsr3${suffix}`;
@@ -1052,13 +1055,33 @@ function buildDcDcSrGateDriveQschLines(
   const sk3Fb = secHasKelvin ? `sk_sr3${suffix}` : secN;
   const sk4Fb = secHasKelvin ? `sk_sr4${suffix}` : 'GND';
 
+  const emitSenseRc = (
+    idx: number,
+    srcNet: string,
+    fltNet: string,
+    xBase: number,
+    tag: string
+  ): string[] => [
+    netLabel(xBase - 500, yRow, srcNet),
+    wire(xBase - 500, yRow, xBase - 200, yRow, srcNet),
+    ...qsymR(`R_SENSE_${tag}${suffix}`, '100', xBase, yRow, 2),
+    wire(xBase + 200, yRow, xBase + 500, yRow, fltNet),
+    wire(xBase + 500, yRow, xBase + 800, yRow, fltNet),
+    netLabel(xBase + 800, yRow, fltNet),
+    ...qsymC(`C_SENSE_${tag}${suffix}`, '220p', xBase + 500, yRow - 300, 0),
+    wire(xBase + 500, yRow, xBase + 500, yRow - 100, fltNet),
+    wire(xBase + 500, yRow - 500, xBase + 500, yRow - 650, 'GND'),
+    netLabel(xBase + 500, yRow - 650, 'GND'),
+    ...(idx < 0 ? [] : []),
+  ];
+
   // Crisp threshold centered at V_SD = 10 mV with k=120 (<0.85 V at V_SD=0 V, full gate by 25 mV)
-  // Prevents mid-conduction SR snap-off chatter for low-Rds(on) paralleled SR MOSFETs.
+  // fed via 22 ns RC sense filters (100 Ohm + 220 pF) to eliminate GHz algebraic feedback loops.
   if (txType === 'center-tapped' || txType === 'current-doubler') {
     return [
       ...qsymBv(
         `B_GSR1${suffix}`,
-        `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secP})-0.010)))`,
+        `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secPs})-0.010)))`,
         -10600,
         yRow,
         false
@@ -1069,7 +1092,7 @@ function buildDcDcSrGateDriveQschLines(
 
       ...qsymBv(
         `B_GSR2${suffix}`,
-        `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secN})-0.010)))`,
+        `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secNs})-0.010)))`,
         -5800,
         yRow,
         false
@@ -1077,13 +1100,16 @@ function buildDcDcSrGateDriveQschLines(
       ...qsymGateDriverOut(`R_GSR2${suffix}`, '4.7', `${gsr2}_drv`, gsr2, -5800, yRow),
       wire(-5800, yRow - 200, -5800, yRow - 400, sk2),
       netLabel(-5800, yRow - 400, sk2),
+
+      ...emitSenseRc(0, secP, secPs, 6400, 'P'),
+      ...emitSenseRc(1, secN, secNs, 8200, 'N'),
     ];
   }
 
   return [
     ...qsymBv(
       `B_GSR1${suffix}`,
-      `V=${srVgsDrv}*0.5*(1+tanh(120*(V(${secP})-V(${vRectSec})-0.010)))`,
+      `V=${srVgsDrv}*0.5*(1+tanh(120*(V(${secPs})-V(${vRectSecs})-0.010)))`,
       -10600,
       yRow,
       false
@@ -1094,7 +1120,7 @@ function buildDcDcSrGateDriveQschLines(
 
     ...qsymBv(
       `B_GSR2${suffix}`,
-      `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secP})-0.010)))`,
+      `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secPs})-0.010)))`,
       -6000,
       yRow,
       false
@@ -1105,7 +1131,7 @@ function buildDcDcSrGateDriveQschLines(
 
     ...qsymBv(
       `B_GSR3${suffix}`,
-      `V=${srVgsDrv}*0.5*(1+tanh(120*(V(${secN})-V(${vRectSec})-0.010)))`,
+      `V=${srVgsDrv}*0.5*(1+tanh(120*(V(${secNs})-V(${vRectSecs})-0.010)))`,
       -1400,
       yRow,
       false
@@ -1116,7 +1142,7 @@ function buildDcDcSrGateDriveQschLines(
 
     ...qsymBv(
       `B_GSR4${suffix}`,
-      `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secN})-0.010)))`,
+      `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secNs})-0.010)))`,
       3200,
       yRow,
       false
@@ -1124,6 +1150,10 @@ function buildDcDcSrGateDriveQschLines(
     ...qsymGateDriverOut(`R_GSR4${suffix}`, '4.7', `${gsr4}_drv`, gsr4, 3200, yRow),
     wire(3200, yRow - 200, 3200, yRow - 400, sk4Fb),
     netLabel(3200, yRow - 400, sk4Fb),
+
+    ...emitSenseRc(0, secP, secPs, 6400, 'P'),
+    ...emitSenseRc(1, secN, secNs, 8200, 'N'),
+    ...emitSenseRc(2, vRectSec, vRectSecs, 10000, 'R'),
   ];
 }
 
@@ -1288,6 +1318,19 @@ function buildDcDcPowerStageLines(
         netLabel(-500, 900 + dy, swb)
       );
     }
+
+    // Physical switch-node parasitic capacitance (damps GHz dv/dt without touching internal MOSFET DIBL nodes)
+    out.push(
+      ...qsymC(`C_SWA${suffix}`, '100p', -1750, 900 + dy, 0),
+      wire(-1750, 1100 + dy, -1750, 1250 + dy, swa),
+      netLabel(-1750, 1250 + dy, swa),
+      wire(-1750, 700 + dy, -1750, 0 + dy, 'GND'),
+      ...qsymC(`C_SWB${suffix}`, '100p', 200, 900 + dy, 0),
+      wire(200, 1100 + dy, 200, 1250 + dy, swb),
+      netLabel(200, 1250 + dy, swb),
+      wire(200, 700 + dy, 200, 0 + dy, 'GND'),
+      netLabel(200, 0 + dy, 'GND')
+    );
 
     // --- ZONE 3: RESONANT / LEAKAGE TANK, CLAMP & COUPLED HF TRANSFORMER ---
     out.push(
@@ -1707,7 +1750,7 @@ function resolveDcDcSimStopUs(fswHz: number, simStopTime_us?: number): {
       ? Math.max(50, Math.round(simStopTime_us))
       : Math.round(Math.max(250, (1e6 / fswHz) * 30));
   const tMeasStart_us = Math.round(tStop_us * 0.72);
-  const maxStep = tStop_us <= 2000 ? '25n' : tStop_us <= 10000 ? '50n' : '100n';
+  const maxStep = tStop_us <= 10000 ? '50n' : '100n';
   return { tStop_us, tMeasStart_us, maxStep };
 }
 
@@ -1922,8 +1965,8 @@ function buildDcDcQsch(
   const rCompStr = `${(isOta ? res.R2_ota_kOhm : res.R2_kOhm).toFixed(2)}k`;
   const cCompStr = `${(isOta ? res.C1_ota_e24_nF : res.C1_e24_nF).toFixed(2)}n`;
   const cComp2Str = `${(isOta ? res.C2_ota_e24_pF : res.C2_e24_pF).toFixed(0)}p`;
-  const kpEa = isOta ? (res.ota_gm_mS * 1e-3 * 2500).toFixed(2) : '8.0';
-  const kiEa = isOta ? Math.round(res.ota_gm_mS * 1e-3 * 1.2e6) : 4000;
+  const kpEa = isOta ? (res.ota_gm_mS * 1e-3 * 2500).toFixed(2) : '10.0';
+  const kiEa = isOta ? Math.round(res.ota_gm_mS * 1e-3 * 6e5) : 1800;
   const bCompExpr = `V=limit(D_INIT*4.0+${kpEa}*(V(ref_node)-V(fb_node))+${kiEa}*idt(V(ref_node)-V(fb_node)),0.25,3.85)`;
 
   lines.push(
@@ -2001,7 +2044,7 @@ function buildDcDcQsch(
       1
     ),
     directiveText(12200, -2060, `.ic V(v_out)={VOUT_REF*0.98} V(comp_node)={D_INIT*4.0} ${tankIcStr}`, 1),
-    directiveText(12200, -2380, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2', 1),
+    directiveText(12200, -2380, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7', 1),
     directiveText(12200, -2700, `.tran 0 ${tStop_us}u 0 ${maxStep}`, 1),
     directiveText(
       12200,
@@ -2186,7 +2229,7 @@ function buildDcDcCblockQsch(
         : `.ic V(v_out)={VOUT_REF*0.98} V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0`,
       1
     ),
-    directiveText(5200, -2160, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2', 1),
+    directiveText(5200, -2160, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7', 1),
     directiveText(5200, -2480, `.tran 0 ${tStop_us}u 0 ${maxStep}`, 1),
     directiveText(
       5200,
@@ -2688,7 +2731,7 @@ function buildAcDcQsch(
       1
     ),
     directiveText(11800, -1740, `.ic V(v_dc)=${state.Vdc_bus_V.toFixed(1)}`, 1),
-    directiveText(11800, -2060, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2', 1),
+    directiveText(11800, -2060, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7', 1),
     directiveText(11800, -2380, `.tran 0 ${tStop_ms}m 0 250n`, 1),
     directiveText(11800, -2700, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`, 1),
     directiveText(
@@ -2818,7 +2861,7 @@ function buildAcDcCblockQsch(
       1
     ),
     directiveText(1200, -1740, `.ic V(v_dc)=${state.Vdc_bus_V.toFixed(1)}`, 1),
-    directiveText(1200, -2060, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2', 1),
+    directiveText(1200, -2060, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7', 1),
     directiveText(1200, -2380, `.tran 0 ${tStop_ms}m 0 250n`, 1),
     directiveText(1200, -2700, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`, 1),
     directiveText(
@@ -3522,7 +3565,7 @@ export function generateCombinedSystemQspiceBundle(
         `.ic V(v_dc)=${acdcState.Vdc_bus_V.toFixed(1)} V(v_out)={VOUT_REF*0.98} V(comp_node)={D_INIT*4.0} ${combTankIcStr}`,
         1
       ),
-      directiveText(11800, dirTopY - 1280, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2', 1),
+      directiveText(11800, dirTopY - 1280, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7', 1),
       directiveText(
         11800,
         dirTopY - 1600,

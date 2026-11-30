@@ -84,8 +84,9 @@ function buildDcDcSrSpiceLines(
   vgsParam: string,
   suffix = ''
 ): string[] {
-  const secP = `sec_p${suffix}`;
-  const secN = `sec_n${suffix}`;
+  const nodeTag = suffix === '_2' ? '2' : suffix;
+  const secP = `sec_p${nodeTag}`;
+  const secN = `sec_n${nodeTag}`;
   const secSubcktName = secModel.subcktName;
   if (!useSrMosfet) {
     if (txType === 'center-tapped' || txType === 'current-doubler') {
@@ -110,13 +111,23 @@ function buildDcDcSrSpiceLines(
   const sk1Fb = secModel.hasKelvinPin ? `sk_sr1${suffix}` : secP;
   const sk3Fb = secModel.hasKelvinPin ? `sk_sr3${suffix}` : secN;
   const srVgsExpr = secModel.subcktName.includes('IMZ') || secModel.subcktName.includes('IMB') || secModel.subcktName.includes('C3M') ? '15' : '10';
+  const secPs = `sec_p_s${suffix}`;
+  const secNs = `sec_n_s${suffix}`;
+  const vRectS = `${vRectNode}_s${suffix}`;
+  const senseFilterLines = [
+    `R_SENSE_P${suffix} ${secP} ${secPs} 100`,
+    `C_SENSE_P${suffix} ${secPs} 0 220p`,
+    `R_SENSE_N${suffix} ${secN} ${secNs} 100`,
+    `C_SENSE_N${suffix} ${secNs} 0 220p`,
+  ];
   if (txType === 'center-tapped' || txType === 'current-doubler') {
     return [
       formatMosfetInst(`XQ_SR1${suffix}`, secP, g1, '0', sk1, secModel),
       formatMosfetInst(`XQ_SR2${suffix}`, secN, g2, '0', sk2, secModel),
-      `B_GSR1${suffix} ${g1}_drv ${sk1} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secP})-0.010)))}`,
+      ...senseFilterLines,
+      `B_GSR1${suffix} ${g1}_drv ${sk1} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secPs})-0.010)))}`,
       `R_GSR1${suffix} ${g1}_drv ${g1} 4.7`,
-      `B_GSR2${suffix} ${g2}_drv ${sk2} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secN})-0.010)))}`,
+      `B_GSR2${suffix} ${g2}_drv ${sk2} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secNs})-0.010)))}`,
       `R_GSR2${suffix} ${g2}_drv ${g2} 4.7`,
     ];
   }
@@ -125,13 +136,16 @@ function buildDcDcSrSpiceLines(
     formatMosfetInst(`XQ_SR2${suffix}`, secP, g2, '0', sk2, secModel),
     formatMosfetInst(`XQ_SR3${suffix}`, vRectNode, g3, secN, sk3Fb, secModel),
     formatMosfetInst(`XQ_SR4${suffix}`, secN, g4, '0', secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0', secModel),
-    `B_GSR1${suffix} ${g1}_drv ${sk1Fb} V={${srVgsExpr}*0.5*(1+tanh(120*(V(${secP})-V(${vRectNode})-0.010)))}`,
+    ...senseFilterLines,
+    `R_SENSE_R${suffix} ${vRectNode} ${vRectS} 100`,
+    `C_SENSE_R${suffix} ${vRectS} 0 220p`,
+    `B_GSR1${suffix} ${g1}_drv ${sk1Fb} V={${srVgsExpr}*0.5*(1+tanh(120*(V(${secPs})-V(${vRectS})-0.010)))}`,
     `R_GSR1${suffix} ${g1}_drv ${g1} 4.7`,
-    `B_GSR2${suffix} ${g2}_drv ${sk2} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secP})-0.010)))}`,
+    `B_GSR2${suffix} ${g2}_drv ${sk2} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secPs})-0.010)))}`,
     `R_GSR2${suffix} ${g2}_drv ${g2} 4.7`,
-    `B_GSR3${suffix} ${g3}_drv ${sk3Fb} V={${srVgsExpr}*0.5*(1+tanh(120*(V(${secN})-V(${vRectNode})-0.010)))}`,
+    `B_GSR3${suffix} ${g3}_drv ${sk3Fb} V={${srVgsExpr}*0.5*(1+tanh(120*(V(${secNs})-V(${vRectS})-0.010)))}`,
     `R_GSR3${suffix} ${g3}_drv ${g3} 4.7`,
-    `B_GSR4${suffix} ${g4}_drv ${secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0'} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secN})-0.010)))}`,
+    `B_GSR4${suffix} ${g4}_drv ${secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0'} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secNs})-0.010)))}`,
     `R_GSR4${suffix} ${g4}_drv ${g4} 4.7`,
   ];
 }
@@ -226,7 +240,9 @@ export function generateDcDcSpiceNetlist(
     `V_G1 g_q1_drv ${sk1} PULSE(0 {VGS_DRV} 0 15n 15n ${tOnHalf_ns}n ${Tsw_ns}n)`,
     `R_G1 g_q1_drv g_q1 4.7`,
     `V_G2 g_q2_drv ${sk2} PULSE(0 {VGS_DRV} ${Math.round(Thalf * 1e9)}n 15n 15n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-    `R_G2 g_q2_drv g_q2 4.7`
+    `R_G2 g_q2_drv g_q2 4.7`,
+    `C_SWA sw_a 0 100p`,
+    `C_SWB sw_b 0 100p`
   );
 
   if (state.topology !== 'llc-hb') {
@@ -373,13 +389,15 @@ export function generateDcDcSpiceNetlist(
       formatMosfetInst('XQ3_2', 'vin_pos', 'g_q3_2', 'sw_b2', 'sk_q3_2', priModel, useKelvinPri),
       formatMosfetInst('XQ4_2', 'sw_b2', 'g_q4_2', '0', 'sk_q4_2', priModel, useKelvinPri),
       `V_G1_2 g_q1_2_drv ${sk1_2} PULSE(0 {VGS_DRV} ${t90_ns}n 15n 15n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-      `R_G1_2 g_q1_2_drv g_q1_2 3.3`,
+      `R_G1_2 g_q1_2_drv g_q1_2 4.7`,
       `V_G2_2 g_q2_2_drv ${sk2_2} PULSE(0 {VGS_DRV} ${t90B_ns}n 15n 15n ${tOnHalf_ns}n ${Tsw_ns}n)`,
-      `R_G2_2 g_q2_2_drv g_q2_2 3.3`,
+      `R_G2_2 g_q2_2_drv g_q2_2 4.7`,
       `B_G3_2 g_q3_2_drv ${sk3_2} V={VGS_DRV*0.5*(1+tanh(60*(sin(2*pi*(time/TSW-0.25)-pi*V(d_cmd_dc)-pi*TDEAD/TSW)-sin(pi*TDEAD/TSW))))}`,
-      `R_G3_2 g_q3_2_drv g_q3_2 3.3`,
+      `R_G3_2 g_q3_2_drv g_q3_2 4.7`,
       `B_G4_2 g_q4_2_drv ${sk4_2} V={VGS_DRV*0.5*(1+tanh(60*(-sin(2*pi*(time/TSW-0.25)-pi*V(d_cmd_dc)-pi*TDEAD/TSW)-sin(pi*TDEAD/TSW))))}`,
-      `R_G4_2 g_q4_2_drv g_q4_2 3.3`,
+      `R_G4_2 g_q4_2_drv g_q4_2 4.7`,
+      `C_SWA_2 sw_a2 0 100p`,
+      `C_SWB_2 sw_b2 0 100p`,
       `L_LK_2 sw_a2 pri_lk2 ${passives.Llk_uH.toFixed(2)}u Rser=${llkRser}`,
       `C_BLK_2 pri_lk2 pri_hot2 ${passives.Cblk_uF.toFixed(2)}u Rser=${passives.Cblk_esr_mOhm.toFixed(1)}m`,
       `L_PRI_2 pri_hot2 sw_b2 ${Lpri_uH.toFixed(2)}u Rser=${Math.max(0.002, res.Rpri_ac_mOhm * 1e-3).toFixed(4)}`,
@@ -450,8 +468,8 @@ export function generateDcDcSpiceNetlist(
     ``,
     `* Transient Simulation & Measurements`,
     `.ic V(v_out)=${(state.Vout_V * 0.94).toFixed(2)} V(comp_node)=${(deff * 4.0).toFixed(3)} V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0${state.topology === 'psfb-2ph' ? ' V(sw_a2)=0 V(pri_lk2)=0 V(pri_hot2)=0 V(sw_b2)=0' : ''}`,
-    `.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2`,
-    `.tran 0 ${tStop_us}u 0 ${tStop_us <= 2000 ? '25n' : tStop_us <= 10000 ? '50n' : '100n'}`,
+    `.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7`,
+    `.tran 0 ${tStop_us}u 0 ${tStop_us <= 10000 ? '50n' : '100n'}`,
     `.meas TRAN Vout_avg AVG V(v_out) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,
     `.meas TRAN Vout_pp PP V(v_out) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,
     `.meas TRAN Ipri_rms RMS I(L_LK) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,
@@ -620,7 +638,7 @@ export function generateAcDcSpiceNetlist(
     ]),
     ``,
     `.ic V(v_dc)=${state.Vdc_bus_V.toFixed(1)}`,
-    `.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2`,
+    `.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7`,
     `.tran 0 ${tStop_ms}m 0 250n`,
     `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,
     `.meas TRAN Vdc_pp PP V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,
@@ -828,7 +846,9 @@ export function generateCombinedSystemSpiceNetlist(
     `V_G1 g_q1_drv ${skDc1} PULSE(0 {VGS_DC} 0 15n 15n ${tOnHalf_ns}n ${TswDc_ns}n)`,
     `R_G1 g_q1_drv g_q1 4.7`,
     `V_G2 g_q2_drv ${skDc2} PULSE(0 {VGS_DC} ${Math.round(ThalfDc * 1e9)}n 15n 15n ${tOnHalf_ns}n ${TswDc_ns}n)`,
-    `R_G2 g_q2_drv g_q2 4.7`
+    `R_G2 g_q2_drv g_q2 4.7`,
+    `C_SWA sw_a 0 100p`,
+    `C_SWB sw_b 0 100p`
   );
   if (dcdcState.topology !== 'llc-hb') {
     if (dcdcRes.isLLC) {
@@ -947,7 +967,7 @@ export function generateCombinedSystemSpiceNetlist(
     ),
     ``,
     `.ic V(v_dc)=${acdcState.Vdc_bus_V.toFixed(1)} V(v_out)=${(dcdcState.Vout_V * 0.98).toFixed(2)} V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0`,
-    `.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2`,
+    `.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7`,
     `.tran 0 ${tStop_ms}m 0 100n`,
     `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,
     `.meas TRAN Vout_avg AVG V(v_out) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,
