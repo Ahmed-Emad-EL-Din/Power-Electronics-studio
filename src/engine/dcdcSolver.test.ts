@@ -38,6 +38,7 @@ import { computeCoupledStagePatches, solveSystemCascade } from './systemCascadeE
 import {
   buildProjectFile,
   createHistory,
+  normalizeImportedDcDcState,
   parseImportedProjectJson,
   pushHistoryState,
   redoHistory,
@@ -2191,7 +2192,7 @@ test('Official Infineon L0 SPICE models, 25C Rds(on) calibration, 4-pin Kelvin w
   assert.ok(cirKelvinOn.includes('XQ1 vin_pos g_q1 sw_a sk_q1 IMZA65R027M1H'));
   assert.ok(cirKelvinOn.includes('V_G1 g_q1_drv sk_q1'));
   assert.ok(cirKelvinOn.includes('R_G1 g_q1_drv g_q1 4.7'));
-  assert.ok(cirKelvinOn.includes('V_G3 g_q3_drv sk_q3'));
+  assert.ok(cirKelvinOn.includes('B_G3 g_q3_drv sk_q3'));
 
   const cirKelvinOff = generateDcDcSpiceNetlist({ ...baseDc, kelvinSourcePri: false }, resBaseDc);
   assert.ok(cirKelvinOff.includes('XQ1 vin_pos g_q1 sw_a sw_a IMZA65R027M1H'));
@@ -2271,18 +2272,31 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
     const res = solveDcDcDesign(preset.state);
     const qsp = generateDcDcQspiceBundle(preset.state, res);
     const cir = generateDcDcSpiceNetlist(preset.state, res);
+    const asc = generateDcDcLtspiceAsc(preset.state, res);
 
     assert.ok(qsp.qschContent.includes('R_G1') && qsp.qschContent.includes('R_G2'), `${preset.id} .qsch has external series R_G1/R_G2`);
     assert.ok(qsp.cblockQschContent.includes('R_G1') && qsp.cblockQschContent.includes('R_G2'), `${preset.id} _cblock.qsch has external series R_G1/R_G2`);
-    assert.ok(qsp.qschContent.includes('reltol=2m vntol=1m abstol=1e-8 gmin=1e-12 cshunt=5e-13 method=gear trtol=7'), `${preset.id} .qsch enables external cshunt + gear + trtol`);
-    assert.ok(qsp.cblockQschContent.includes('reltol=2m vntol=1m abstol=1e-8 gmin=1e-12 cshunt=5e-13 method=gear trtol=7'), `${preset.id} _cblock.qsch enables external cshunt + gear + trtol`);
+    assert.ok(qsp.qschContent.includes('reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2'), `${preset.id} .qsch enables trapezoidal convergence options`);
+    assert.ok(qsp.cblockQschContent.includes('reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2'), `${preset.id} _cblock.qsch enables trapezoidal convergence options`);
+    assert.ok(qsp.qschContent.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'), `${preset.id} .qsch zeroes tank nodes in .ic`);
+    assert.ok(qsp.cblockQschContent.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'), `${preset.id} _cblock.qsch zeroes tank nodes in .ic`);
     assert.ok(qsp.cppContent.includes('last_sample_idx') && qsp.cppContent.includes('pwm_trapezoid') && qsp.cppContent.includes('Trunc'), `${preset.id} _ctrl.cpp is rejected-step-safe with trapezoidal edges & edge-aware Trunc`);
     assert.ok(cir.includes('R_G1 g_q1_drv g_q1 4.7'), `${preset.id} .cir has external series R_G1`);
-    assert.ok(cir.includes('reltol=2m vntol=1m abstol=1e-8 gmin=1e-12 cshunt=5e-13 method=gear trtol=7'), `${preset.id} .cir enables external cshunt + gear + trtol`);
+    assert.ok(cir.includes('reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2'), `${preset.id} .cir enables trapezoidal convergence options`);
+    assert.ok(cir.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'), `${preset.id} .cir zeroes tank nodes in .ic`);
+    assert.ok(asc.includes('PULSE(0 {VGS_DRV}'), `${preset.id} .asc uses parameterized {VGS_DRV}`);
+    assert.ok(asc.includes('method=trap trtol=2') && asc.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'), `${preset.id} .asc enables trap + tank .ic`);
+    if (!res.isLLC) {
+      assert.ok(qsp.qschContent.includes('tanh(60*('), `${preset.id} .qsch uses sharp tanh(60) PSFB phase-shift gates`);
+      assert.ok(qsp.qschContent.includes('idt(V(ref_node)-V(fb_node))'), `${preset.id} .qsch B_COMP has integral action`);
+      assert.ok(cir.includes('B_DCMD') && cir.includes('B_G3') && cir.includes('idt(V(ref_node)-V(fb_node))'), `${preset.id} .cir uses closed-loop PSFB + integral B_ERR`);
+      assert.ok(asc.includes('B_DCMD') && asc.includes('B_G3') && asc.includes('idt(V(ref_node)-V(fb_node))'), `${preset.id} .asc uses closed-loop PSFB + integral B_ERR`);
+    }
     if (preset.state.rectMode === 'sync-fet') {
       assert.ok(qsp.qschContent.includes('R_GSR1') && qsp.qschContent.includes('R_GSR2'), `${preset.id} .qsch has external series R_GSR1/2`);
-      assert.ok(qsp.qschContent.includes('tanh(25*('), `${preset.id} .qsch uses per-device V_SD SR gate drive tanh(25*(...))`);
-      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 4.7'), `${preset.id} .cir has external series R_GSR1`);
+      assert.ok(qsp.qschContent.includes('tanh(45*(') && qsp.qschContent.includes('-0.07))'), `${preset.id} .qsch uses chatter-free V_SD SR gate drive tanh(45*(...-0.07))`);
+      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 4.7') && cir.includes('tanh(45*('), `${preset.id} .cir has external series R_GSR1 + tanh(45)`);
+      assert.ok(asc.includes('tanh(45*(') && asc.includes('-0.07))'), `${preset.id} .asc uses tanh(45*(...-0.07)) SR gate drive`);
     }
     assert.deepEqual(findQspiceComponentOverlaps(qsp.qschContent), [], `${preset.id} .qsch zero overlaps`);
     assert.deepEqual(findQspiceWirePinCollisions(qsp.qschContent), [], `${preset.id} .qsch zero wire-pin collisions`);
@@ -2312,14 +2326,46 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
 
   // Si SR vs SiC SR drive voltage & non-overlapping D_CLMP2/B_DCMD/B_G3/B_G4 coordinates
   const psfb0Qsp = generateDcDcQspiceBundle(DCDC_PRESETS[0].state, psfb400Res);
-  assert.ok(psfb0Qsp.qschContent.includes('V=10*0.5*(1+tanh(25*('), 'Si SR IPP110N20N3 uses 10V gate drive');
+  assert.ok(psfb0Qsp.qschContent.includes('V=10*0.5*(1+tanh(45*('), 'Si SR IPP110N20N3 uses 10V gate drive');
   assert.ok(psfb0Qsp.qschContent.includes('«component (1650,400)'), 'D_CLMP2 placed at x=1650 clear of R_ISNS/sw_b');
-  assert.ok(psfb0Qsp.qschContent.includes('«component (-10400,-2700)'), 'B_DCMD placed at x=-10400');
-  assert.ok(psfb0Qsp.qschContent.includes('«component (-5600,-2700)'), 'B_G3 placed at x=-5600');
-  assert.ok(psfb0Qsp.qschContent.includes('«component (-200,-2700)'), 'B_G4 placed at x=-200');
+  assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-2800)'), 'B_DCMD placed at x=-10600');
+  assert.ok(psfb0Qsp.qschContent.includes('«component (-4800,-2800)'), 'B_G3 placed at x=-4800');
+  assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-4200)'), 'B_G4 placed at x=-10600');
   const sicSrRes = solveDcDcDesign(DCDC_PRESETS[1].state);
   const sicSrQsp = generateDcDcQspiceBundle(DCDC_PRESETS[1].state, sicSrRes);
-  assert.ok(sicSrQsp.qschContent.includes('V=15*0.5*(1+tanh(25*('), 'SiC SR SCTW90N65G2V uses 15V gate drive');
+  assert.ok(sicSrQsp.qschContent.includes('V=15*0.5*(1+tanh(45*('), 'SiC SR SCTW90N65G2V uses 15V gate drive');
+});
+
+test('Combined & AC-DC QSPICE/SPICE/LTspice exports carry trapezoidal solver options, tank .ic zeroing, and Rsense normalization', () => {
+  const acState = ACDC_PRESETS[0].state;
+  const acRes = solveAcDcDesign(acState);
+  const dcState = DCDC_PRESETS[0].state;
+  const dcRes = solveDcDcDesign(dcState);
+
+  const acQsp = generateAcDcQspiceBundle(acState, acRes, 20);
+  const acCir = generateAcDcSpiceNetlist(acState, acRes, 20);
+  const acAsc = generateAcDcLtspiceAsc(acState, acRes, 20);
+  assert.ok(acQsp.qschContent.includes('method=trap trtol=2'));
+  assert.ok(acQsp.cblockQschContent.includes('method=trap trtol=2'));
+  assert.ok(acCir.includes('method=trap trtol=2'));
+  assert.ok(acAsc.includes('method=trap trtol=2'));
+
+  const combQsp = generateCombinedSystemQspiceBundle(acState, acRes, dcState, dcRes, true, 20);
+  const combCir = generateCombinedSystemSpiceNetlist(acState, acRes, dcState, dcRes, true, 20);
+  const combAsc = generateCombinedSystemLtspiceAsc(acState, acRes, dcState, dcRes, true, 20);
+  assert.ok(combQsp.qschContent.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'));
+  assert.ok(combQsp.qschContent.includes('method=trap trtol=2'));
+  assert.ok(combCir.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'));
+  assert.ok(combCir.includes('B_DCMD') && combCir.includes('method=trap trtol=2'));
+  assert.ok(combAsc.includes('{TDEAD_DC}') && combAsc.includes('{D_INIT_DC}'));
+  assert.ok(combAsc.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'));
+
+  const clamped = normalizeImportedDcDcState({ Rsense_mOhm: -5, Vgs_drive_V: 99 });
+  assert.equal(clamped.Rsense_mOhm, 0.5);
+  assert.equal(clamped.Vgs_drive_V, 22);
+  const clampedHi = normalizeImportedDcDcState({ Rsense_mOhm: 999, Vgs_drive_V: 1 });
+  assert.equal(clampedHi.Rsense_mOhm, 200);
+  assert.equal(clampedHi.Vgs_drive_V, 5);
 });
 
 test('Older JSON project imports normalize legacy fields and produce clean QSPICE exports', () => {
@@ -2364,7 +2410,7 @@ test('Older JSON project imports normalize legacy fields and produce clean QSPIC
   const res = solveDcDcDesign(parsedV1.project.dcdcState);
   const bundle = generateDcDcQspiceBundle(parsedV1.project.dcdcState, res);
   assert.ok(!bundle.qschContent.includes('V_SAW'), 'Imported old JSON exports modern carrier without V_SAW');
-  assert.ok(bundle.qschContent.includes('V=10*0.5*(1+tanh(25*('), 'Imported old JSON exports 10V Si SR gate drive');
+  assert.ok(bundle.qschContent.includes('V=10*0.5*(1+tanh(45*('), 'Imported old JSON exports 10V Si SR gate drive');
   assert.deepEqual(findQspiceComponentOverlaps(bundle.qschContent), []);
   assert.deepEqual(findQspiceWirePinCollisions(bundle.qschContent), []);
 });
