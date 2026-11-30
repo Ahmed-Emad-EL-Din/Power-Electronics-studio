@@ -2294,9 +2294,9 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
     }
     if (preset.state.rectMode === 'sync-fet') {
       assert.ok(qsp.qschContent.includes('R_GSR1') && qsp.qschContent.includes('R_GSR2'), `${preset.id} .qsch has external series R_GSR1/2`);
-      assert.ok(qsp.qschContent.includes('tanh(45*(') && qsp.qschContent.includes('-0.07))'), `${preset.id} .qsch uses chatter-free V_SD SR gate drive tanh(45*(...-0.07))`);
-      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 4.7') && cir.includes('tanh(45*('), `${preset.id} .cir has external series R_GSR1 + tanh(45)`);
-      assert.ok(asc.includes('tanh(45*(') && asc.includes('-0.07))'), `${preset.id} .asc uses tanh(45*(...-0.07)) SR gate drive`);
+      assert.ok(qsp.qschContent.includes('tanh(120*(') && qsp.qschContent.includes('-0.010))'), `${preset.id} .qsch uses chatter-free V_SD SR gate drive tanh(120*(...-0.010))`);
+      assert.ok(cir.includes('R_GSR1 gsr1_drv gsr1 4.7') && cir.includes('tanh(120*('), `${preset.id} .cir has external series R_GSR1 + tanh(120)`);
+      assert.ok(asc.includes('tanh(120*(') && asc.includes('-0.010))'), `${preset.id} .asc uses tanh(120*(...-0.010)) SR gate drive`);
     }
     assert.deepEqual(findQspiceComponentOverlaps(qsp.qschContent), [], `${preset.id} .qsch zero overlaps`);
     assert.deepEqual(findQspiceWirePinCollisions(qsp.qschContent), [], `${preset.id} .qsch zero wire-pin collisions`);
@@ -2326,14 +2326,14 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
 
   // Si SR vs SiC SR drive voltage & non-overlapping D_CLMP2/B_DCMD/B_G3/B_G4 coordinates
   const psfb0Qsp = generateDcDcQspiceBundle(DCDC_PRESETS[0].state, psfb400Res);
-  assert.ok(psfb0Qsp.qschContent.includes('V=10*0.5*(1+tanh(45*('), 'Si SR IPP110N20N3 uses 10V gate drive');
+  assert.ok(psfb0Qsp.qschContent.includes('V=10*0.5*(1+tanh(120*('), 'Si SR IPP110N20N3 uses 10V gate drive');
   assert.ok(psfb0Qsp.qschContent.includes('«component (1650,400)'), 'D_CLMP2 placed at x=1650 clear of R_ISNS/sw_b');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-2800)'), 'B_DCMD placed at x=-10600');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-4800,-2800)'), 'B_G3 placed at x=-4800');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-4200)'), 'B_G4 placed at x=-10600');
   const sicSrRes = solveDcDcDesign(DCDC_PRESETS[1].state);
   const sicSrQsp = generateDcDcQspiceBundle(DCDC_PRESETS[1].state, sicSrRes);
-  assert.ok(sicSrQsp.qschContent.includes('V=15*0.5*(1+tanh(45*('), 'SiC SR SCTW90N65G2V uses 15V gate drive');
+  assert.ok(sicSrQsp.qschContent.includes('V=15*0.5*(1+tanh(120*('), 'SiC SR SCTW90N65G2V uses 15V gate drive');
 });
 
 test('Combined & AC-DC QSPICE/SPICE/LTspice exports carry trapezoidal solver options, tank .ic zeroing, and Rsense normalization', () => {
@@ -2410,7 +2410,7 @@ test('Older JSON project imports normalize legacy fields and produce clean QSPIC
   const res = solveDcDcDesign(parsedV1.project.dcdcState);
   const bundle = generateDcDcQspiceBundle(parsedV1.project.dcdcState, res);
   assert.ok(!bundle.qschContent.includes('V_SAW'), 'Imported old JSON exports modern carrier without V_SAW');
-  assert.ok(bundle.qschContent.includes('V=10*0.5*(1+tanh(45*('), 'Imported old JSON exports 10V Si SR gate drive');
+  assert.ok(bundle.qschContent.includes('V=10*0.5*(1+tanh(120*('), 'Imported old JSON exports 10V Si SR gate drive');
   assert.deepEqual(findQspiceComponentOverlaps(bundle.qschContent), []);
   assert.deepEqual(findQspiceWirePinCollisions(bundle.qschContent), []);
 });

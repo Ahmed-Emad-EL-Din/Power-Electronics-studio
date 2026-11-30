@@ -1052,12 +1052,13 @@ function buildDcDcSrGateDriveQschLines(
   const sk3Fb = secHasKelvin ? `sk_sr3${suffix}` : secN;
   const sk4Fb = secHasKelvin ? `sk_sr4${suffix}` : 'GND';
 
-  // Crisp threshold centered at V_SD = 70 mV with k=45 (<0.02 V at V_SD=0 V, full gate by 140 mV)
+  // Crisp threshold centered at V_SD = 10 mV with k=120 (<0.85 V at V_SD=0 V, full gate by 25 mV)
+  // Prevents mid-conduction SR snap-off chatter for low-Rds(on) paralleled SR MOSFETs.
   if (txType === 'center-tapped' || txType === 'current-doubler') {
     return [
       ...qsymBv(
         `B_GSR1${suffix}`,
-        `V=${srVgsDrv}*0.5*(1+tanh(45*(-V(${secP})-0.07)))`,
+        `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secP})-0.010)))`,
         -10600,
         yRow,
         false
@@ -1068,7 +1069,7 @@ function buildDcDcSrGateDriveQschLines(
 
       ...qsymBv(
         `B_GSR2${suffix}`,
-        `V=${srVgsDrv}*0.5*(1+tanh(45*(-V(${secN})-0.07)))`,
+        `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secN})-0.010)))`,
         -5800,
         yRow,
         false
@@ -1082,7 +1083,7 @@ function buildDcDcSrGateDriveQschLines(
   return [
     ...qsymBv(
       `B_GSR1${suffix}`,
-      `V=${srVgsDrv}*0.5*(1+tanh(45*(V(${secP})-V(${vRectSec})-0.07)))`,
+      `V=${srVgsDrv}*0.5*(1+tanh(120*(V(${secP})-V(${vRectSec})-0.010)))`,
       -10600,
       yRow,
       false
@@ -1093,7 +1094,7 @@ function buildDcDcSrGateDriveQschLines(
 
     ...qsymBv(
       `B_GSR2${suffix}`,
-      `V=${srVgsDrv}*0.5*(1+tanh(45*(-V(${secP})-0.07)))`,
+      `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secP})-0.010)))`,
       -6000,
       yRow,
       false
@@ -1104,7 +1105,7 @@ function buildDcDcSrGateDriveQschLines(
 
     ...qsymBv(
       `B_GSR3${suffix}`,
-      `V=${srVgsDrv}*0.5*(1+tanh(45*(V(${secN})-V(${vRectSec})-0.07)))`,
+      `V=${srVgsDrv}*0.5*(1+tanh(120*(V(${secN})-V(${vRectSec})-0.010)))`,
       -1400,
       yRow,
       false
@@ -1115,7 +1116,7 @@ function buildDcDcSrGateDriveQschLines(
 
     ...qsymBv(
       `B_GSR4${suffix}`,
-      `V=${srVgsDrv}*0.5*(1+tanh(45*(-V(${secN})-0.07)))`,
+      `V=${srVgsDrv}*0.5*(1+tanh(120*(-V(${secN})-0.010)))`,
       3200,
       yRow,
       false
@@ -1826,8 +1827,8 @@ function buildDcDcQsch(
     const srVgsDrv = res.secDevice.tech.includes('SiC') ? 15 : 10;
     const dCmdExpr =
       state.controlType === 'pcmc' || state.controlType === 'acmc'
-        ? `V=limit((V(comp_node)+4*(V(ref_node)-V(fb_node)))*0.25,0.08,0.92)`
-        : `V=limit((V(comp_node)+6*(V(ref_node)-V(fb_node)))*0.25,0.08,0.92)`;
+        ? `V=limit((V(comp_node)+(V(ref_node)-V(fb_node)))*0.25,0.08,0.92)`
+        : `V=limit((V(comp_node)+1.5*(V(ref_node)-V(fb_node)))*0.25,0.08,0.92)`;
 
     lines.push(
       ...qsymV('V_G1', `PULSE(0 ${vgsDrv} 0 15n 15n {TON} {TSW})`, -10600, -1400, 0, false),
@@ -1921,8 +1922,8 @@ function buildDcDcQsch(
   const rCompStr = `${(isOta ? res.R2_ota_kOhm : res.R2_kOhm).toFixed(2)}k`;
   const cCompStr = `${(isOta ? res.C1_ota_e24_nF : res.C1_e24_nF).toFixed(2)}n`;
   const cComp2Str = `${(isOta ? res.C2_ota_e24_pF : res.C2_e24_pF).toFixed(0)}p`;
-  const kpEa = isOta ? (res.ota_gm_mS * 1e-3 * 4000).toFixed(2) : '16.0';
-  const kiEa = isOta ? Math.round(res.ota_gm_mS * 1e-3 * 2e6) : 8000;
+  const kpEa = isOta ? (res.ota_gm_mS * 1e-3 * 2500).toFixed(2) : '8.0';
+  const kiEa = isOta ? Math.round(res.ota_gm_mS * 1e-3 * 1.2e6) : 4000;
   const bCompExpr = `V=limit(D_INIT*4.0+${kpEa}*(V(ref_node)-V(fb_node))+${kiEa}*idt(V(ref_node)-V(fb_node)),0.25,3.85)`;
 
   lines.push(

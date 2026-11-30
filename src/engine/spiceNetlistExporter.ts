@@ -114,9 +114,9 @@ function buildDcDcSrSpiceLines(
     return [
       formatMosfetInst(`XQ_SR1${suffix}`, secP, g1, '0', sk1, secModel),
       formatMosfetInst(`XQ_SR2${suffix}`, secN, g2, '0', sk2, secModel),
-      `B_GSR1${suffix} ${g1}_drv ${sk1} V={${srVgsExpr}*0.5*(1+tanh(45*(-V(${secP})-0.07)))}`,
+      `B_GSR1${suffix} ${g1}_drv ${sk1} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secP})-0.010)))}`,
       `R_GSR1${suffix} ${g1}_drv ${g1} 4.7`,
-      `B_GSR2${suffix} ${g2}_drv ${sk2} V={${srVgsExpr}*0.5*(1+tanh(45*(-V(${secN})-0.07)))}`,
+      `B_GSR2${suffix} ${g2}_drv ${sk2} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secN})-0.010)))}`,
       `R_GSR2${suffix} ${g2}_drv ${g2} 4.7`,
     ];
   }
@@ -125,13 +125,13 @@ function buildDcDcSrSpiceLines(
     formatMosfetInst(`XQ_SR2${suffix}`, secP, g2, '0', sk2, secModel),
     formatMosfetInst(`XQ_SR3${suffix}`, vRectNode, g3, secN, sk3Fb, secModel),
     formatMosfetInst(`XQ_SR4${suffix}`, secN, g4, '0', secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0', secModel),
-    `B_GSR1${suffix} ${g1}_drv ${sk1Fb} V={${srVgsExpr}*0.5*(1+tanh(45*(V(${secP})-V(${vRectNode})-0.07)))}`,
+    `B_GSR1${suffix} ${g1}_drv ${sk1Fb} V={${srVgsExpr}*0.5*(1+tanh(120*(V(${secP})-V(${vRectNode})-0.010)))}`,
     `R_GSR1${suffix} ${g1}_drv ${g1} 4.7`,
-    `B_GSR2${suffix} ${g2}_drv ${sk2} V={${srVgsExpr}*0.5*(1+tanh(45*(-V(${secP})-0.07)))}`,
+    `B_GSR2${suffix} ${g2}_drv ${sk2} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secP})-0.010)))}`,
     `R_GSR2${suffix} ${g2}_drv ${g2} 4.7`,
-    `B_GSR3${suffix} ${g3}_drv ${sk3Fb} V={${srVgsExpr}*0.5*(1+tanh(45*(V(${secN})-V(${vRectNode})-0.07)))}`,
+    `B_GSR3${suffix} ${g3}_drv ${sk3Fb} V={${srVgsExpr}*0.5*(1+tanh(120*(V(${secN})-V(${vRectNode})-0.010)))}`,
     `R_GSR3${suffix} ${g3}_drv ${g3} 4.7`,
-    `B_GSR4${suffix} ${g4}_drv ${secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0'} V={${srVgsExpr}*0.5*(1+tanh(45*(-V(${secN})-0.07)))}`,
+    `B_GSR4${suffix} ${g4}_drv ${secModel.hasKelvinPin ? `sk_sr4${suffix}` : '0'} V={${srVgsExpr}*0.5*(1+tanh(120*(-V(${secN})-0.010)))}`,
     `R_GSR4${suffix} ${g4}_drv ${g4} 4.7`,
   ];
 }
@@ -239,7 +239,7 @@ export function generateDcDcSpiceNetlist(
       );
     } else {
       header.push(
-        `B_DCMD d_cmd_dc 0 V=limit(V(comp_node)/4.0,0.12,0.96)`,
+        `B_DCMD d_cmd_dc 0 V=limit((V(comp_node)+(V(ref_node)-V(fb_node)))*0.25,0.08,0.92)`,
         `B_G3 g_q3_drv ${sk3} V={VGS_DRV*0.5*(1+tanh(60*(sin(2*pi*(time/TSW)-pi*V(d_cmd_dc)-pi*TDEAD/TSW)-sin(pi*TDEAD/TSW))))}`,
         `R_G3 g_q3_drv g_q3 4.7`,
         `B_G4 g_q4_drv ${sk4} V={VGS_DRV*0.5*(1+tanh(60*(-sin(2*pi*(time/TSW)-pi*V(d_cmd_dc)-pi*TDEAD/TSW)-sin(pi*TDEAD/TSW))))}`,
@@ -440,7 +440,7 @@ export function generateDcDcSpiceNetlist(
                 `C_LEAD lead_mid fb_node ${res.C3_e24_nF.toFixed(2)}n`,
               ]
             : []),
-          `B_ERR comp_node 0 V=limit(D_INIT*4.0+16.0*(V(ref_node)-V(fb_node))+8000*idt(V(ref_node)-V(fb_node)),0.25,3.85)`,
+          `B_ERR comp_node 0 V=limit(D_INIT*4.0+8.0*(V(ref_node)-V(fb_node))+4000*idt(V(ref_node)-V(fb_node)),0.25,3.85)`,
           `V_REF ref_node 0 DC ${(state.Vout_V * 0.5).toFixed(3)}`,
         ]),
     `* PCMC Artificial Slope Ramp: Se=${res.Se_ramp_V_us.toFixed(3)} V/us, mc=${res.mc_slope.toFixed(2)}, Qp=${res.Qp_subharmonic.toFixed(2)}`,
