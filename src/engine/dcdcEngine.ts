@@ -547,7 +547,7 @@ export function syncDcdcTurnsRatioState(
   patch: Partial<DcDcDesignState>,
   candidate: DcDcDesignState,
   changedKey: keyof DcDcDesignState | null,
-  locks?: { Np_turns?: boolean; Ns_turns?: boolean }
+  locks?: { Np_turns?: boolean; Ns_turns?: boolean; turnsRatio_n?: boolean }
 ): DcDcDesignState {
   const next = { ...candidate };
   const touchedNpNs =
@@ -561,18 +561,26 @@ export function syncDcdcTurnsRatioState(
 
   if (touchedRatio && patch.Np_turns === undefined && patch.Ns_turns === undefined) {
     const nTarget = Math.max(0.2, Math.min(25, next.turnsRatio_n));
+    if (locks?.Np_turns && locks?.Ns_turns) {
+      // Both winding turn counts are locked — preserve Np, Ns, and the user-entered turnsRatio_n
+      return next;
+    }
     if (locks?.Np_turns && !locks?.Ns_turns) {
       const npFixed = Math.max(1, Math.round(next.Np_turns));
       const nsMatched = Math.max(1, Math.round(npFixed / nTarget));
       next.Np_turns = npFixed;
       next.Ns_turns = nsMatched;
-      next.turnsRatio_n = Number((npFixed / nsMatched).toFixed(4));
+      if (!locks?.turnsRatio_n) {
+        next.turnsRatio_n = Number((npFixed / nsMatched).toFixed(4));
+      }
     } else if (locks?.Ns_turns && !locks?.Np_turns) {
       const nsFixed = Math.max(1, Math.round(next.Ns_turns));
       const npMatched = Math.max(2, Math.round(nsFixed * nTarget));
       next.Np_turns = npMatched;
       next.Ns_turns = nsFixed;
-      next.turnsRatio_n = Number((npMatched / nsFixed).toFixed(4));
+      if (!locks?.turnsRatio_n) {
+        next.turnsRatio_n = Number((npMatched / nsFixed).toFixed(4));
+      }
     } else {
       const nsBase = Math.max(1, Math.round(next.Ns_turns));
       const npBase = Math.max(2, Math.round(nsBase * nTarget));
@@ -594,13 +602,32 @@ export function syncDcdcTurnsRatioState(
       }
       next.Np_turns = bestNp;
       next.Ns_turns = bestNs;
-      next.turnsRatio_n = Number((bestNp / bestNs).toFixed(4));
+      if (!locks?.turnsRatio_n) {
+        next.turnsRatio_n = Number((bestNp / bestNs).toFixed(4));
+      }
     }
     return next;
   }
 
   const npActual = Math.max(1, Math.round(next.Np_turns));
-  const nsActual = Math.max(1, Math.round(next.Ns_turns));
+  let nsActual = Math.max(1, Math.round(next.Ns_turns));
+  if (locks?.turnsRatio_n) {
+    // turnsRatio_n is locked: adjust the other unlocked winding turn count if only one was edited
+    const nLocked = Math.max(0.2, Math.min(25, next.turnsRatio_n));
+    if (changedKey === 'Np_turns' && !locks?.Ns_turns && patch.Ns_turns === undefined) {
+      nsActual = Math.max(1, Math.round(npActual / nLocked));
+      next.Np_turns = npActual;
+      next.Ns_turns = nsActual;
+    } else if (changedKey === 'Ns_turns' && !locks?.Np_turns && patch.Np_turns === undefined) {
+      next.Np_turns = Math.max(2, Math.round(nsActual * nLocked));
+      next.Ns_turns = nsActual;
+    } else {
+      next.Np_turns = npActual;
+      next.Ns_turns = nsActual;
+    }
+    return next;
+  }
+
   next.Np_turns = npActual;
   next.Ns_turns = nsActual;
   next.turnsRatio_n = Number((npActual / nsActual).toFixed(4));

@@ -8,6 +8,8 @@ import {
   isSecRcSnubberActive,
 } from '../data/databases';
 import { solveDcDcDesign } from './dcdcEngine';
+import { computeWindowAnalysis, GapStrategyMode } from '../components/WindingWindowVisualizer';
+import { CircuitCapacitorRequirement, solveCapacitorBank } from './passiveDesignEngine';
 
 export type DcDcLockableKey =
   | 'Vin_nom_V'
@@ -163,91 +165,6 @@ const AWG_DIAM_OPT_MM: Record<38 | 40 | 42, number> = {
   42: 0.0635,
 };
 
-function estimatePackedSectionRadialMm(
-  turns: number,
-  totalStrands: number,
-  strandDiam_mm: number,
-  b_eff_mm: number
-): number {
-  const nominalRound = Math.sqrt(totalStrands) * strandDiam_mm * 1.28;
-  if (totalStrands < 70 || nominalRound < 1.25) {
-    const tPerLayer = Math.max(1, Math.floor(b_eff_mm / Math.max(0.25, nominalRound)));
-    const layers = Math.max(1, Math.ceil(turns / tPerLayer));
-    return layers * nominalRound + Math.max(0, layers - 1) * 0.08;
-  }
-  let bestStack = Infinity;
-  const maxK = Math.min(6, Math.max(1, Math.floor(totalStrands / 24)));
-  for (let k = 1; k <= maxK; k++) {
-    const strandsPerSub = Math.ceil(totalStrands / k);
-    const d_sub = Math.sqrt(strandsPerSub) * strandDiam_mm * 1.24;
-    const subWidth = d_sub * (k >= 2 ? 1.18 : 1.0);
-    const subHeight = d_sub / (k >= 2 ? 1.26 : 1.0);
-    const axialPitch = k * subWidth + (k - 1) * 0.06;
-    const tPerLayer = Math.max(1, Math.floor(b_eff_mm / Math.max(0.3, axialPitch)));
-    const layers = Math.max(1, Math.ceil(turns / tPerLayer));
-    const stack = layers * subHeight + Math.max(0, layers - 1) * 0.08;
-    const axUtil = (Math.min(turns, tPerLayer) * axialPitch) / b_eff_mm;
-    if (axUtil <= 0.96 && stack < bestStack) {
-      bestStack = stack;
-    }
-  }
-  if (!Number.isFinite(bestStack)) {
-    const tPerLayer = Math.max(1, Math.floor(b_eff_mm / Math.max(0.25, nominalRound)));
-    const layers = Math.max(1, Math.ceil(turns / tPerLayer));
-    return layers * nominalRound + Math.max(0, layers - 1) * 0.08;
-  }
-  return bestStack;
-}
-
-function estimateTransformerRadialBuildMm(params: {
-  bw_mm: number;
-  Ve_mm3: number;
-  Vin_nom_V: number;
-  Np: number;
-  Ns: number;
-  isCenterTapped: boolean;
-  priStrands: number;
-  secStrands: number;
-  litzAwg: 38 | 40 | 42;
-  interleaving: 'none' | 'split-pri' | 'full-interleaved';
-  insulationThickness_mm: number;
-  estAirGap_mm: number;
-}): number {
-  const marginTape = params.Vin_nom_V >= 300 ? 3.0 : params.Vin_nom_V >= 150 ? 2.5 : 1.5;
-  const bobbinWall = params.Ve_mm3 >= 30000 ? 1.3 : params.Ve_mm3 >= 12000 ? 1.1 : 0.9;
-  const b_eff = Math.max(4.0, params.bw_mm - 2 * marginTape);
-  const strandDiam = AWG_DIAM_OPT_MM[params.litzAwg] || 0.1016;
-  const gapOffset = params.estAirGap_mm > 0.05 ? Math.min(1.5, params.estAirGap_mm * 0.95) : 0;
-  const NsTotal = params.Ns * (params.isCenterTapped ? 2 : 1);
-  const h_ins = Math.max(0.08, params.insulationThickness_mm);
-
-  let copperStack = 0;
-  let insul = 0.12;
-  if (params.interleaving === 'none') {
-    copperStack += estimatePackedSectionRadialMm(params.Np, params.priStrands, strandDiam, b_eff);
-    copperStack += estimatePackedSectionRadialMm(NsTotal, params.secStrands, strandDiam, b_eff);
-    insul += h_ins;
-  } else if (params.interleaving === 'split-pri') {
-    const np1 = Math.ceil(params.Np / 2);
-    const np2 = Math.max(1, params.Np - np1);
-    copperStack += estimatePackedSectionRadialMm(np1, params.priStrands, strandDiam, b_eff);
-    copperStack += estimatePackedSectionRadialMm(NsTotal, params.secStrands, strandDiam, b_eff);
-    copperStack += estimatePackedSectionRadialMm(np2, params.priStrands, strandDiam, b_eff);
-    insul += h_ins * 2;
-  } else {
-    const np1 = Math.ceil(params.Np / 2);
-    const np2 = Math.max(1, params.Np - np1);
-    const ns1 = Math.ceil(NsTotal / 2);
-    const ns2 = Math.max(1, NsTotal - ns1);
-    copperStack += estimatePackedSectionRadialMm(np1, params.priStrands, strandDiam, b_eff);
-    copperStack += estimatePackedSectionRadialMm(ns1, params.secStrands, strandDiam, b_eff);
-    copperStack += estimatePackedSectionRadialMm(np2, params.priStrands, strandDiam, b_eff);
-    copperStack += estimatePackedSectionRadialMm(ns2, params.secStrands, strandDiam, b_eff);
-    insul += h_ins * 3;
-  }
-  return Number((bobbinWall + gapOffset + copperStack + insul).toFixed(2));
-}
-
 const Y_CAP_SERIES_NF = [1.0, 2.2, 3.3, 4.7, 6.8, 10, 15, 22];
 const SHUNT_SERIES_MOHM = [5, 8, 10, 12, 15, 20, 25, 30, 33, 40, 50, 68, 75, 100];
 const RG_E24_SERIES_OHM = [1.0, 1.5, 2.2, 2.7, 3.3, 3.9, 4.7, 5.1, 5.6, 6.8, 8.2, 10, 12, 15, 18, 22];
@@ -273,13 +190,19 @@ function snapNearest(val: number, series: number[]): number {
   return chosen;
 }
 
-export function selectOptimalSecDeviceId(state: DcDcDesignState): {
+export function selectOptimalSecDeviceId(
+  state: DcDcDesignState,
+  overrideTurnsRatio_n?: number
+): {
   deviceId: string;
   vSecReqStrict: number;
   device: (typeof SEMICONDUCTOR_DATABASE)[number];
 } {
   const isLLC = state.topology === 'llc-fb' || state.topology === 'llc-hb';
-  const n = Math.max(0.2, state.Np_turns / Math.max(1, state.Ns_turns));
+  const n = Math.max(
+    0.2,
+    overrideTurnsRatio_n ?? state.Np_turns / Math.max(1, state.Ns_turns)
+  );
   const vSecPkEst =
     state.txType === 'center-tapped'
       ? (2 * state.Vin_max_V) / n
@@ -321,11 +244,12 @@ export function selectOptimalSecDeviceId(state: DcDcDesignState): {
     fallbackCands.length > 0
       ? fallbackCands
       : pool.filter((d) => d.Vds_max_V >= vSecPkEst * 1.12);
-  const secCandidates = (
+  const maxPoolVds = pool.reduce((m, d) => Math.max(m, d.Vds_max_V), 0);
+  const highestTier =
     voltageFiltered.length > 0
       ? voltageFiltered
-      : [...pool].sort((a, b) => b.Vds_max_V - a.Vds_max_V)
-  ).sort((a, b) => {
+      : pool.filter((d) => d.Vds_max_V >= maxPoolVds * 0.9);
+  const secCandidates = [...highestTier].sort((a, b) => {
     const scoreA = a.Rds_on_25C_mOhm * (1 + a.Qg_nC / 400);
     const scoreB = b.Rds_on_25C_mOhm * (1 + b.Qg_nC / 400);
     return scoreA - scoreB || a.Rds_on_25C_mOhm - b.Rds_on_25C_mOhm;
@@ -346,15 +270,18 @@ export function optimizeDcDcUnlocked(
   prevState: DcDcDesignState,
   candidateState: DcDcDesignState,
   changedKey: keyof DcDcDesignState | null,
-  locked: Record<DcDcLockableKey, boolean>
+  locked: Record<DcDcLockableKey, boolean>,
+  protectedKeys?: Iterable<keyof DcDcDesignState>
 ): {
   nextState: DcDcDesignState;
   changes: AutoOptChange<DcDcLockableKey>[];
 } {
   const next: DcDcDesignState = { ...candidateState };
   const changes: AutoOptChange<DcDcLockableKey>[] = [];
+  const protectedSet = new Set<keyof DcDcDesignState>(protectedKeys ?? []);
 
-  const isCanEdit = (k: DcDcLockableKey) => !locked[k] && changedKey !== k;
+  const isCanEdit = (k: DcDcLockableKey) =>
+    !locked[k] && changedKey !== k && !protectedSet.has(k);
 
   const upsertChange = (entry: AutoOptChange<DcDcLockableKey>) => {
     const idx = changes.findIndex((c) => c.key === entry.key);
@@ -430,10 +357,21 @@ export function optimizeDcDcUnlocked(
 
   // 2. Primary Semiconductor Auto-Selection (if unlocked OR if current device is over-volted when unlocked)
   if (isCanEdit('priDeviceId')) {
-    const vReq = next.Vin_max_V * 1.42;
-    const candidates = SEMICONDUCTOR_DATABASE.filter(
-      (d) => (d.role === 'primary' || d.role === 'both') && d.Vds_max_V >= vReq
+    const vReqStrict = next.Vin_max_V * 1.42;
+    const vReqFallback = next.Vin_max_V * 1.15;
+    const priPool = SEMICONDUCTOR_DATABASE.filter(
+      (d) => d.role === 'primary' || d.role === 'both'
     );
+    const strictPri = priPool.filter((d) => d.Vds_max_V >= vReqStrict);
+    const fallbackPri =
+      strictPri.length > 0
+        ? strictPri
+        : priPool.filter((d) => d.Vds_max_V >= vReqFallback);
+    const maxPriVds = priPool.reduce((m, d) => Math.max(m, d.Vds_max_V), 0);
+    const candidates =
+      fallbackPri.length > 0
+        ? fallbackPri
+        : priPool.filter((d) => d.Vds_max_V >= maxPriVds * 0.9);
     if (candidates.length > 0) {
       const iApprox = next.Pout_W / Math.max(48, next.Vin_nom_V * 0.96);
       const preferGaN = next.fsw_kHz >= 140 && next.Vin_max_V <= 460;
@@ -538,8 +476,12 @@ export function optimizeDcDcUnlocked(
       : (next.turnsRatio_n * cdrFactor * next.Vout_V) / targetDeff;
     const vinOpt = clamp(roundTo(vinIdeal, 5), 48, 1000);
     applyNum('Vin_nom_V', 'Vin,nom', vinOpt, 'V', 'Matched Vin to locked turns ratio n & Vout');
-    if (!locked.Vin_min_V) next.Vin_min_V = Math.max(24, Math.round(vinOpt * 0.9));
-    if (!locked.Vin_max_V) next.Vin_max_V = Math.round(vinOpt * 1.075);
+    if (isCanEdit('Vin_min_V')) {
+      applyNum('Vin_min_V', 'Vin,min', Math.max(24, Math.round(vinOpt * 0.9)), 'V', '10% low-line brownout envelope');
+    }
+    if (isCanEdit('Vin_max_V')) {
+      applyNum('Vin_max_V', 'Vin,max', Math.round(vinOpt * 1.075), 'V', '+7.5% high-line overshoot margin');
+    }
   } else if (isCanEdit('Vout_V')) {
     const voutIdeal = isLLC
       ? (bridgeFactor * next.Vin_nom_V) / (cdrFactor * Math.max(0.2, next.turnsRatio_n))
@@ -551,6 +493,7 @@ export function optimizeDcDcUnlocked(
   const fsw = Math.max(10e3, next.fsw_kHz * 1e3);
   const Tsw = 1 / fsw;
   const Vin = Math.max(24, next.Vin_nom_V);
+  const Vin_min = Math.max(20, next.Vin_min_V);
   const Vout = Math.max(5, next.Vout_V);
   const Pout = Math.max(50, next.Pout_W);
   const n = Math.max(0.2, next.turnsRatio_n);
@@ -562,16 +505,19 @@ export function optimizeDcDcUnlocked(
   const Deff_est = isLLC
     ? 0.94
     : clamp(isCDR ? (2 * n * Vout) / Vin : (n * Vout) / Vin, 0.15, 0.92);
+  const Deff_wc_est = isLLC
+    ? 0.94
+    : clamp(isCDR ? (2 * n * Vout) / Vin_min : (n * Vout) / Vin_min, 0.15, 0.90);
 
   const material = MATERIAL_DATABASE.find((m) => m.id === next.materialId) || MATERIAL_DATABASE[0];
 
-  // 6. Secondary Rectifier Auto-Selection (with unclamped ringing & clamp-fault margin)
+  // 6. Secondary Rectifier Auto-Selection (using active turnsRatio_n before integer turns step)
   const vSecPkEst =
     next.txType === 'center-tapped'
       ? (2 * next.Vin_max_V) / n
       : next.Vin_max_V / n;
   if (isCanEdit('secDeviceId')) {
-    const secPick = selectOptimalSecDeviceId(next);
+    const secPick = selectOptimalSecDeviceId(next, n);
     applyStr(
       'secDeviceId',
       'Secondary Rectifier',
@@ -653,13 +599,14 @@ export function optimizeDcDcUnlocked(
     if (isCanEdit('Llk_uH')) {
       const I_lag_35 = Math.max(0.4, Ipri_est * 0.35);
       const Llk_zvs35_uH = ((2.2 * Coss_lag_J) / (I_lag_35 * I_lag_35)) * 1e6;
-      const Llk_maxDuty_uH = ((0.14 * Vin) / (4 * fsw * Ipri_est)) * 1e6;
+      const D_loss_budget = Math.max(0.03, 0.88 - Deff_wc_est);
+      const Llk_maxDuty_uH = ((D_loss_budget * Vin_min) / (4 * fsw * Ipri_est)) * 1e6;
       const llkOpt = clamp(
-        Number(Math.min(Math.max(1.5, Llk_zvs35_uH), Math.max(3.0, Llk_maxDuty_uH)).toFixed(1)),
+        Number(Math.min(Math.max(1.5, Llk_zvs35_uH), Math.max(1.5, Llk_maxDuty_uH)).toFixed(1)),
         1.0,
         150
       );
-      applyNum('Llk_uH', 'L_lk', llkOpt, 'µH', 'Balanced light-load ZVS energy vs. ΔD duty loss');
+      applyNum('Llk_uH', 'L_lk', llkOpt, 'µH', 'Balanced light-load ZVS energy vs. low-line ΔD duty budget');
     }
   }
 
@@ -937,22 +884,34 @@ export function optimizeDcDcUnlocked(
               interleaving: intMode,
             };
             const trialRes = solveDcDcDesign(trialState);
-            const radialEst = estimateTransformerRadialBuildMm({
-              bw_mm: candCore.bw_mm,
-              Ve_mm3: candCore.Ve_mm3,
-              Vin_nom_V: next.Vin_nom_V,
-              Np: pair.np,
-              Ns: pair.ns,
-              isCenterTapped: next.txType === 'center-tapped',
+            const autoMarginTape_mm =
+              trialState.Vin_nom_V >= 300 ? 3.0 : trialState.Vin_nom_V >= 150 ? 2.5 : 1.5;
+            const autoBobbin_mm =
+              candCore.Ve_mm3 >= 30000 ? 1.3 : candCore.Ve_mm3 >= 12000 ? 1.1 : 0.9;
+            const autoGapStrategy: GapStrategyMode =
+              trialRes.airGap_mm >= 0.45 ? 'distributed-multigap' : 'local-notch';
+            const trialWin = computeWindowAnalysis({
+              core: candCore,
+              Vin_nom_V: trialState.Vin_nom_V,
+              interleaving: intMode,
+              txType: trialState.txType,
+              Np: trialRes.Np_actual,
+              Ns_single: trialRes.Ns_actual,
               priStrands: priTry,
               secStrands: secTry,
-              litzAwg: next.litzStrandAWG,
-              interleaving: intMode,
-              insulationThickness_mm: next.insulationThickness_mm,
-              estAirGap_mm: Math.max(0.2, trialRes.airGap_mm),
+              strandDiam_mm: AWG_DIAM_OPT_MM[next.litzStrandAWG] || 0.1016,
+              insulationThickness_mm: trialState.insulationThickness_mm,
+              airGap_mm: trialRes.airGap_mm,
+              I_pri_pk: trialRes.I_lead_turnoff_A,
+              Pcu_W: trialRes.Pcu_W,
+              marginTape_mm: autoMarginTape_mm,
+              bobbinThickness_mm: autoBobbin_mm,
+              conductorForm: 'auto-parallel',
+              gapStrategy: autoGapStrategy,
             });
-            const fits = radialEst <= candCore.hw_mm * 0.92;
-            const fitsComfortably = radialEst <= candCore.hw_mm * 0.82;
+            const fits = trialWin.fitsInWindow;
+            const fitsComfortably =
+              trialWin.fitsInWindow && !trialWin.isTightMargin && trialWin.creepagePass;
             if (
               !fitsComfortably &&
               isCanEdit('interleaving') &&
@@ -989,7 +948,8 @@ export function optimizeDcDcUnlocked(
               (utilPct > 75 ? (utilPct - 75) * 0.4 : 0) +
               (tCore > 100 ? (tCore - 100) * 0.6 : 0) +
               (fits ? 0 : 120) +
-              (fitsComfortably ? 0 : 18) +
+              (fitsComfortably ? 0 : 28) +
+              (trialWin.creepagePass ? 0 : 150) +
               (trialRes.saturationCheck.status === 'critical' ? 200 : 0) +
               (trialRes.coreThermalAnalysis.coreThermalStable ? 0 : 200);
 
@@ -1054,9 +1014,9 @@ export function optimizeDcDcUnlocked(
     }
   }
 
-  // Keep turnsRatio_n synchronized with finalized integer turns whenever unlocked or turns were edited
+  // Keep turnsRatio_n synchronized with finalized integer turns ONLY when turnsRatio_n is editable
   const actualRatio = Number((next.Np_turns / Math.max(1, next.Ns_turns)).toFixed(4));
-  if ((isCanEdit('turnsRatio_n') || userEditedTurns) && Math.abs(next.turnsRatio_n - actualRatio) > 1e-4) {
+  if (isCanEdit('turnsRatio_n') && Math.abs(next.turnsRatio_n - actualRatio) > 1e-4) {
     applyNum(
       'turnsRatio_n',
       'Turns Ratio n',
@@ -1064,6 +1024,19 @@ export function optimizeDcDcUnlocked(
       ':1',
       `Synced exact Np/Ns ratio (${next.Np_turns}/${next.Ns_turns})`
     );
+  }
+
+  // 15. Re-verify secondary rectifier rating against finalized integer turns Np/Ns
+  if (isCanEdit('secDeviceId')) {
+    const postTurnsSecPick = selectOptimalSecDeviceId(next);
+    if (postTurnsSecPick.deviceId !== next.secDeviceId) {
+      applyStr(
+        'secDeviceId',
+        'Secondary Rectifier',
+        postTurnsSecPick.deviceId,
+        `Rated ${postTurnsSecPick.device.Vds_max_V}V (${postTurnsSecPick.device.Rds_on_25C_mOhm} mΩ) for finalized ${next.Np_turns}:${next.Ns_turns} turns`
+      );
+    }
   }
 
   // 15b. Post-Turns-Sync Tank, ZVS, Dead-Time & Low-Line Gain/Duty Verification Pass
@@ -1087,26 +1060,51 @@ export function optimizeDcDcUnlocked(
     }
   }
 
-  if (!isLLC && postTxRes.D_applied_max > 0.935 && isCanEdit('Llk_uH')) {
-    const safeLlkCap = Number(Math.max(postTxRes.Llk_crit_fullLoad_uH * 1.12, postTxRes.Llk_max_duty_uH * 0.90).toFixed(1));
-    if (safeLlkCap < next.Llk_uH && safeLlkCap >= 1.0) {
-      applyNum(
-        'Llk_uH',
-        'L_lk',
-        safeLlkCap,
-        'µH',
-        `Trimmed L_lk within low-line duty headroom (D_app,max ≤ 94%)`
+  if (!isLLC && postTxRes.D_applied_max > 0.915) {
+    if (isCanEdit('Llk_uH')) {
+      const safeLlkCap = clamp(
+        Number((postTxRes.Llk_max_duty_uH * 0.84).toFixed(1)),
+        1.0,
+        next.Llk_uH
       );
-      postTxRes = solveDcDcDesign(next);
+      if (safeLlkCap < next.Llk_uH) {
+        applyNum(
+          'Llk_uH',
+          'L_lk',
+          safeLlkCap,
+          'µH',
+          `Trimmed L_lk within low-line duty headroom (D_app,max ≤ 91%)`
+        );
+        postTxRes = solveDcDcDesign(next);
+      }
+    }
+    if (postTxRes.D_applied_max > 0.915 && isCanEdit('Np_turns') && isCanEdit('turnsRatio_n')) {
+      let npTry = next.Np_turns;
+      while (npTry > 4 && postTxRes.D_applied_max > 0.90) {
+        npTry -= 1;
+        const ratioStep = Number((npTry / Math.max(1, next.Ns_turns)).toFixed(4));
+        postTxRes = solveDcDcDesign({ ...next, Np_turns: npTry, turnsRatio_n: ratioStep });
+      }
+      if (npTry !== next.Np_turns) {
+        applyNum('Np_turns', 'Np Turns', npTry, 'T', 'Reduced Np for low-line duty regulation margin');
+        applyNum(
+          'turnsRatio_n',
+          'Turns Ratio n',
+          Number((npTry / Math.max(1, next.Ns_turns)).toFixed(4)),
+          ':1',
+          `Synced Np/Ns ratio (${npTry}/${next.Ns_turns}) after duty margin guard`
+        );
+      }
     }
   }
 
   if (!postTxRes.zvsAchieved) {
     if (!isLLC && isCanEdit('Llk_uH') && !postTxRes.zvsDeadTimeInsufficient) {
+      const dutyCeiling = Math.max(1.0, postTxRes.Llk_max_duty_uH * 0.86);
       const zvsLlk = Number(
-        Math.max(
-          postTxRes.Llk_crit_fullLoad_uH * 1.18,
-          Math.min(postTxRes.Llk_opt_35pct_uH, postTxRes.Llk_max_duty_uH * 0.92)
+        Math.min(
+          dutyCeiling,
+          Math.max(postTxRes.Llk_crit_fullLoad_uH * 1.18, postTxRes.Llk_opt_35pct_uH)
         ).toFixed(1)
       );
       if (zvsLlk > next.Llk_uH) {
@@ -1129,7 +1127,42 @@ export function optimizeDcDcUnlocked(
       );
       if (tdReq > next.deadTime_ns) {
         applyNum('deadTime_ns', 't_dead', tdReq, 'ns', 'Verified dead-time completes Coss ZVS discharge');
+        postTxRes = solveDcDcDesign(next);
       }
+    }
+  }
+
+  // 15c. Sync Output Capacitor Bank (Co_uF, ESR_Co_mOhm) with solved COTS BOM bank before Control Tuning
+  if (isCanEdit('Co_uF') || isCanEdit('ESR_Co_mOhm')) {
+    const outCapReq: CircuitCapacitorRequirement = {
+      id: 'dcdc-out-cap',
+      designator: 'C_o',
+      name: 'Secondary Output Bulk + Ripple Filter Bank',
+      role: 'output-filter',
+      targetC_uF: next.Co_uF,
+      V_op_pk_V: next.Vout_V * 1.05,
+      V_min_rated_V: Math.ceil((next.Vout_V * 1.05) / 0.78),
+      I_lf_rms_A: 0,
+      I_hf_rms_A: postTxRes.ICo_rms_A,
+      I_total_rms_A: postTxRes.ICo_rms_A,
+      f_sw_kHz: postTxRes.fRipple_out_kHz,
+      Tamb_C: next.Tamb_C,
+      recommendedDielectrics:
+        next.Vout_V > 120 ? ['mkp-dc-link', 'hv-elec'] : ['polymer-hybrid', 'low-z-elec', 'mlcc-x7r'],
+      description: 'Physical output capacitor bank sync target',
+    };
+    const outCapSol = solveCapacitorBank(
+      outCapReq,
+      {},
+      { targetC_uF: false, partId: false, seriesCount: false, parallelCount: false }
+    );
+    if (isCanEdit('Co_uF')) {
+      const syncedCo = Math.max(20, Math.round(outCapSol.bank_C_uF));
+      applyNum('Co_uF', 'Co', syncedCo, 'µF', `Synced physical ${outCapSol.unitPart.mpn} bank capacitance`);
+    }
+    if (isCanEdit('ESR_Co_mOhm')) {
+      const syncedEsr = Number(Math.max(0.2, outCapSol.bank_ESR_mOhm).toFixed(2));
+      applyNum('ESR_Co_mOhm', 'ESR Co', syncedEsr, 'mΩ', `Synced physical ${outCapSol.unitPart.mpn} bank ESR`);
     }
   }
 
@@ -1285,15 +1318,18 @@ export function optimizeAcDcUnlocked(
   prevState: AcDcDesignState,
   candidateState: AcDcDesignState,
   changedKey: keyof AcDcDesignState | null,
-  locked: Record<AcDcLockableKey, boolean>
+  locked: Record<AcDcLockableKey, boolean>,
+  protectedKeys?: Iterable<keyof AcDcDesignState>
 ): {
   nextState: AcDcDesignState;
   changes: AutoOptChange<AcDcLockableKey>[];
 } {
   const next: AcDcDesignState = { ...candidateState };
   const changes: AutoOptChange<AcDcLockableKey>[] = [];
+  const protectedSet = new Set<keyof AcDcDesignState>(protectedKeys ?? []);
 
-  const isCanEdit = (k: AcDcLockableKey) => !locked[k] && changedKey !== k;
+  const isCanEdit = (k: AcDcLockableKey) =>
+    !locked[k] && changedKey !== k && !protectedSet.has(k);
   const upsertChange = (entry: AutoOptChange<AcDcLockableKey>) => {
     const idx = changes.findIndex((c) => c.key === entry.key);
     if (String(entry.oldVal) === String(entry.newVal)) {
@@ -1372,16 +1408,22 @@ export function optimizeAcDcUnlocked(
 
   // 3. Fast Switching Device Auto-Selection (if unlocked)
   if (isCanEdit('fastSwitchId')) {
-    const vReq = next.Vdc_bus_V * 1.45;
+    const vReqStrict = next.Vdc_bus_V * 1.45;
+    const vReqFallback = next.Vdc_bus_V * 1.18;
     const isTotem = next.topology === '2ph-interleaved-totem' || next.topology === '1ph-totem-pfc';
-    const candidates = SEMICONDUCTOR_DATABASE.filter(
+    const swPool = SEMICONDUCTOR_DATABASE.filter(
       (d) =>
         (d.role === 'primary' || d.role === 'both') &&
-        d.Vds_max_V >= vReq &&
         (!isTotem || d.tech !== 'SJ Si MOSFET') // Totem-pole CCM requires GaN or SiC (low Qrr)
     );
+    const strictSw = swPool.filter((d) => d.Vds_max_V >= vReqStrict);
+    const fallbackSw =
+      strictSw.length > 0 ? strictSw : swPool.filter((d) => d.Vds_max_V >= vReqFallback);
+    const maxSwVds = swPool.reduce((m, d) => Math.max(m, d.Vds_max_V), 0);
+    const candidates =
+      fallbackSw.length > 0 ? fallbackSw : swPool.filter((d) => d.Vds_max_V >= maxSwVds * 0.9);
     if (candidates.length > 0) {
-      const sorted = candidates.sort(
+      const sorted = [...candidates].sort(
         (a, b) => a.Rds_on_25C_mOhm * Math.max(4, a.Qg_nC) - b.Rds_on_25C_mOhm * Math.max(4, b.Qg_nC)
       );
       applyStr(
@@ -1446,7 +1488,7 @@ export function optimizeAcDcUnlocked(
       (Pout / (2 * Math.PI * next.f_line_Hz * Vdc * dV_2f_target)) * 1e6;
     const cdcOpt = clamp(
       Math.ceil((Math.max(C_hold_uF, C_ripple_uF) * 1.06) / 50) * 50,
-      300,
+      400,
       4500
     );
     applyNum(

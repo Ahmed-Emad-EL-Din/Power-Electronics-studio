@@ -4,7 +4,6 @@ import {
   DcDcDesignState,
   DCDC_PRESETS,
   ACDC_PRESETS,
-  SEMICONDUCTOR_DATABASE,
 } from '../data/databases';
 import {
   ACDC_DEFAULT_LOCKS,
@@ -14,7 +13,6 @@ import {
   DcDcLockableKey,
   optimizeAcDcUnlocked,
   optimizeDcDcUnlocked,
-  selectOptimalSecDeviceId,
 } from '../engine/autoOptimizer';
 import {
   PerCapConfig,
@@ -166,6 +164,16 @@ export const DesignSolverProvider: React.FC<DesignSolverProviderProps> = ({
       if (changedKey === 'materialId' && patch.customSteinmetzEnabled === undefined) {
         candidate.customSteinmetzEnabled = false;
       }
+      const useAutoOpt = !(options?.bypassAutoOpt || !dcdcAutoOpt || changedKey === 'presetName');
+
+      // When Auto-solve is Off (and not an explicit bypassAutoOpt multi-field fix/AI patch),
+      // never mutate any other parameter as a side effect of a user edit.
+      if (!useAutoOpt && !options?.bypassAutoOpt) {
+        dcdcStateRef.current = candidate;
+        setDcdcState(candidate);
+        return;
+      }
+
       if (
         changedKey !== 'presetName' &&
         (changedKey === 'turnsRatio_n' ||
@@ -178,43 +186,10 @@ export const DesignSolverProvider: React.FC<DesignSolverProviderProps> = ({
         candidate = syncDcdcTurnsRatioState(patch, candidate, changedKey, {
           Np_turns: dcdcLocked.Np_turns,
           Ns_turns: dcdcLocked.Ns_turns,
+          turnsRatio_n: dcdcLocked.turnsRatio_n,
         });
       }
-      const useAutoOpt = !(options?.bypassAutoOpt || !dcdcAutoOpt || changedKey === 'presetName');
-      if (
-        !useAutoOpt &&
-        !options?.bypassAutoOpt &&
-        changedKey !== 'presetName' &&
-        !dcdcLocked.secDeviceId &&
-        patch.secDeviceId === undefined &&
-        (changedKey === 'rectMode' ||
-          patch.rectMode !== undefined ||
-          (candidate.rectMode === 'sync-fet' &&
-            (changedKey === 'txType' ||
-              changedKey === 'Vout_V' ||
-              changedKey === 'Vin_max_V' ||
-              changedKey === 'turnsRatio_n' ||
-              changedKey === 'Np_turns' ||
-              changedKey === 'Ns_turns' ||
-              changedKey === 'clampVariant' ||
-              changedKey === 'secRcdClampEnabled' ||
-              changedKey === 'secSnubberEnabled' ||
-              changedKey === 'topology')))
-      ) {
-        const pick = selectOptimalSecDeviceId(candidate);
-        const curSec = SEMICONDUCTOR_DATABASE.find((d) => d.id === candidate.secDeviceId);
-        const techMismatch =
-          candidate.rectMode === 'sync-fet'
-            ? curSec?.tech === 'SiC Schottky'
-            : curSec?.tech !== 'SiC Schottky';
-        const voltageShortfall = !curSec || curSec.Vds_max_V < pick.vSecReqStrict;
-        if (
-          (changedKey === 'rectMode' || patch.rectMode !== undefined || techMismatch || voltageShortfall) &&
-          pick.deviceId !== candidate.secDeviceId
-        ) {
-          candidate = { ...candidate, secDeviceId: pick.deviceId };
-        }
-      }
+
       if (!useAutoOpt) {
         dcdcStateRef.current = candidate;
         setDcdcState(candidate);
@@ -223,7 +198,15 @@ export const DesignSolverProvider: React.FC<DesignSolverProviderProps> = ({
         }
         return;
       }
-      const { nextState, changes } = optimizeDcDcUnlocked(prev, candidate, changedKey, dcdcLocked);
+
+      const protectedKeys = Object.keys(patch) as (keyof DcDcDesignState)[];
+      const { nextState, changes } = optimizeDcDcUnlocked(
+        prev,
+        candidate,
+        changedKey,
+        dcdcLocked,
+        protectedKeys
+      );
       dcdcStateRef.current = nextState;
       setDcdcState(nextState);
       setDcdcChanges(changes);
@@ -283,7 +266,14 @@ export const DesignSolverProvider: React.FC<DesignSolverProviderProps> = ({
         }
         return;
       }
-      const { nextState, changes } = optimizeAcDcUnlocked(prev, candidate, changedKey, acdcLocked);
+      const protectedKeys = Object.keys(patch) as (keyof AcDcDesignState)[];
+      const { nextState, changes } = optimizeAcDcUnlocked(
+        prev,
+        candidate,
+        changedKey,
+        acdcLocked,
+        protectedKeys
+      );
       acdcStateRef.current = nextState;
       setAcdcState(nextState);
       setAcdcChanges(changes);

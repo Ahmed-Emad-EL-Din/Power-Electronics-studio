@@ -12,6 +12,10 @@ let createRoot: typeof import('react-dom/client').createRoot;
 let App: typeof import('./App').default;
 let ErrorBoundary: typeof import('./components/ErrorBoundary').ErrorBoundary;
 let InteractiveChart: typeof import('./components/InteractiveChart').InteractiveChart;
+let DesignSolverProvider: typeof import('./components/DesignSolverContext').DesignSolverProvider;
+let useDesignSolver: typeof import('./components/DesignSolverContext').useDesignSolver;
+let DCDC_PRESETS: typeof import('./data/databases').DCDC_PRESETS;
+let ACDC_PRESETS: typeof import('./data/databases').ACDC_PRESETS;
 
 function setupDomEnvironment() {
   dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', {
@@ -109,6 +113,8 @@ describe('Power Electronics Studio — Automated UI, Button, Theme & Code-Splitt
     ({ default: App } = await import('./App'));
     ({ ErrorBoundary } = await import('./components/ErrorBoundary'));
     ({ InteractiveChart } = await import('./components/InteractiveChart'));
+    ({ DesignSolverProvider, useDesignSolver } = await import('./components/DesignSolverContext'));
+    ({ DCDC_PRESETS, ACDC_PRESETS } = await import('./data/databases'));
   });
 
   after(() => {
@@ -664,6 +670,108 @@ describe('Power Electronics Studio — Automated UI, Button, Theme & Code-Splitt
     const dcdcSvgEl = host.querySelector('svg[viewBox="0 0 1205 510"]');
     assert.ok(dcdcSvgEl, 'expected widened 1205x510 DC-DC schematic SVG viewBox to prevent load label clipping');
     assert.ok((dcdcSvgEl.textContent || '').includes('Cblk='), 'expected PSFB schematic SVG to display series DC-blocking capacitor Cblk');
+
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+  });
+
+  it('Enforces strict Auto-solve Off & Lock isolation across DC-DC and AC-DC field edits', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    let dcdcState = { ...DCDC_PRESETS[0].state };
+    let acdcState = { ...ACDC_PRESETS[0].state };
+    let solverApi: ReturnType<typeof useDesignSolver> | null = null;
+
+    function Harness() {
+      const ctx = useDesignSolver();
+      solverApi = ctx;
+      return null;
+    }
+
+    function Wrapper() {
+      const [dc, setDc] = React.useState(DCDC_PRESETS[0].state);
+      const [ac, setAc] = React.useState(ACDC_PRESETS[0].state);
+      dcdcState = dc;
+      acdcState = ac;
+      return (
+        <DesignSolverProvider
+          dcdcState={dc}
+          setDcdcState={setDc}
+          acdcState={ac}
+          setAcdcState={setAc}
+        >
+          <Harness />
+        </DesignSolverProvider>
+      );
+    }
+
+    await act(async () => {
+      root.render(React.createElement(Wrapper));
+    });
+    await flushAsync(40);
+    assert.ok(solverApi, 'expected solver context');
+
+    // 1. Turn Auto-solve OFF on both DC-DC and AC-DC
+    await act(async () => {
+      solverApi!.setDcdcAutoOpt(false);
+      solverApi!.setAcdcAutoOpt(false);
+    });
+    await flushAsync(20);
+
+    const dcBefore = { ...dcdcState };
+    // Edit Vout_V, Np_turns, turnsRatio_n, rectMode while Auto-solve is Off
+    await act(async () => {
+      solverApi!.setDcdcField('Vout_V', 67.2);
+    });
+    await act(async () => {
+      solverApi!.setDcdcField('Np_turns', 43);
+    });
+    await act(async () => {
+      solverApi!.setDcdcField('turnsRatio_n', 4.8);
+    });
+    await act(async () => {
+      solverApi!.setDcdcField('rectMode', 'schottky-diode');
+    });
+    await flushAsync(30);
+
+    assert.equal(dcdcState.Vout_V, 67.2);
+    assert.equal(dcdcState.Np_turns, 43, 'Auto-solve Off must NOT alter Np_turns on turnsRatio_n edit');
+    assert.equal(dcdcState.Ns_turns, dcBefore.Ns_turns, 'Auto-solve Off must NOT alter Ns_turns');
+    assert.equal(dcdcState.turnsRatio_n, 4.8, 'Auto-solve Off must NOT overwrite turnsRatio_n on Np_turns edit');
+    assert.equal(dcdcState.secDeviceId, dcBefore.secDeviceId, 'Auto-solve Off must NOT auto-switch secDeviceId on rectMode edit');
+    assert.equal(dcdcState.Llk_uH, dcBefore.Llk_uH, 'Auto-solve Off must NOT alter Llk_uH');
+    assert.equal(dcdcState.Co_uF, dcBefore.Co_uF, 'Auto-solve Off must NOT alter Co_uF');
+    assert.equal(dcdcState.coreId, dcBefore.coreId, 'Auto-solve Off must NOT alter coreId');
+
+    const acBefore = { ...acdcState };
+    await act(async () => {
+      solverApi!.setAcdcField('Pout_W', 1200);
+    });
+    await flushAsync(20);
+    assert.equal(acdcState.Pout_W, 1200);
+    assert.equal(acdcState.Lpfc_uH, acBefore.Lpfc_uH, 'AC-DC Auto-solve Off must NOT alter Lpfc_uH');
+    assert.equal(acdcState.Cdc_uF, acBefore.Cdc_uF, 'AC-DC Auto-solve Off must NOT alter Cdc_uF');
+
+    // 2. Turn Auto-solve ON, lock turnsRatio_n & Co_uF -> editing Np_turns or Pout_W preserves locked fields while updating unlocked fields
+    await act(async () => {
+      solverApi!.setDcdcAutoOpt(true);
+      if (!solverApi!.dcdcLocked.turnsRatio_n) solverApi!.toggleDcdcLock('turnsRatio_n');
+      if (!solverApi!.dcdcLocked.Co_uF) solverApi!.toggleDcdcLock('Co_uF');
+    });
+    await flushAsync(20);
+
+    await act(async () => {
+      solverApi!.setDcdcField('Pout_W', 2500);
+    });
+    await flushAsync(30);
+    assert.equal(dcdcState.Pout_W, 2500);
+    assert.equal(dcdcState.turnsRatio_n, 4.8, 'Locked turnsRatio_n must remain fixed when Auto-solve is On');
+    assert.equal(dcdcState.Co_uF, dcBefore.Co_uF, 'Locked Co_uF must remain fixed when Auto-solve is On');
+    assert.notEqual(dcdcState.secDeviceId, dcBefore.secDeviceId, 'Unlocked secDeviceId should recalculate when Auto-solve is On');
 
     await act(async () => {
       root.unmount();

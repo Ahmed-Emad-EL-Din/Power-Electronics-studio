@@ -15,7 +15,14 @@ import {
 } from './spiceModelLibrary';
 import { solveAcDcDesign } from './acdcEngine';
 import { solveDcDcDesign, syncDcdcTurnsRatioState } from './dcdcEngine';
-import { DCDC_DEFAULT_LOCKS, DcDcLockableKey, optimizeDcDcUnlocked, selectOptimalSecDeviceId } from './autoOptimizer';
+import {
+  ACDC_DEFAULT_LOCKS,
+  DCDC_DEFAULT_LOCKS,
+  DcDcLockableKey,
+  optimizeAcDcUnlocked,
+  optimizeDcDcUnlocked,
+  selectOptimalSecDeviceId,
+} from './autoOptimizer';
 import { evaluateDesignAlerts } from './designAlerts';
 import {
   buildHybridCapPreset,
@@ -2420,6 +2427,112 @@ test('Older JSON project imports normalize legacy fields and produce clean QSPIC
   assert.deepEqual(findQspiceComponentOverlaps(bundle.qschContent), []);
   assert.deepEqual(findQspiceWirePinCollisions(bundle.qschContent), []);
 });
+
+test('Auto-Optimizer solves edge operating points (400V->67.2V 1kW 65kHz, 400V->120V, 400V->48V 500W, 800V->48V, LLC-FB, 240V->400V 500W AC-DC) cleanly', () => {
+  const baseAc = ACDC_PRESETS[0].state;
+  const baseAcRes = solveAcDcDesign(baseAc);
+  const baseDc = DCDC_PRESETS[0].state;
+  const baseDcRes = solveDcDcDesign(baseDc);
+
+  const zeroAlertCases: Array<{ name: string; patch: Partial<DcDcDesignState> }> = [
+    { name: '400V->67.2V 1kW 65kHz PSFB', patch: { Vin_nom_V: 400, Vout_V: 67.2, Pout_W: 1000, fsw_kHz: 65 } },
+    { name: '400V->120V 2kW 80kHz PSFB', patch: { Vin_nom_V: 400, Vout_V: 120, Pout_W: 2000, fsw_kHz: 80 } },
+    { name: '400V->48V 500W 100kHz Light-Load', patch: { Vin_nom_V: 400, Vout_V: 48, Pout_W: 500, fsw_kHz: 100 } },
+    { name: '400V->67.2V 1kW 65kHz LLC-FB', patch: { Vin_nom_V: 400, Vout_V: 67.2, Pout_W: 1000, fsw_kHz: 65, topology: 'llc-fb' } },
+  ];
+
+  for (const c of zeroAlertCases) {
+    const cand = { ...baseDc, ...c.patch };
+    const { nextState } = optimizeDcDcUnlocked(baseDc, cand, null, DCDC_DEFAULT_LOCKS);
+    const res = solveDcDcDesign(nextState);
+    const alerts = evaluateDesignAlerts({
+      dcdcState: nextState,
+      dcdcRes: res,
+      acdcState: baseAc,
+      acdcRes: baseAcRes,
+    }).all.filter((a) => a.domain === 'dcdc');
+    assert.equal(
+      alerts.length,
+      0,
+      `Expected 0 DC-DC alerts for ${c.name}, got: ${alerts.map((a) => `${a.severity}:${a.id}`).join(', ')}`
+    );
+  }
+
+  // 800V -> 48V 5kW with priDeviceId unlocked picks 1200V SiC and keeps 0 Danger alerts & <90% duty
+  const hvCand = { ...baseDc, Vin_nom_V: 800, Vin_min_V: 720, Vin_max_V: 860, Vout_V: 48, Pout_W: 5000, fsw_kHz: 70 };
+  const hvOpt = optimizeDcDcUnlocked(baseDc, hvCand, null, { ...DCDC_DEFAULT_LOCKS, priDeviceId: false });
+  const hvRes = solveDcDcDesign(hvOpt.nextState);
+  const hvPri = SEMICONDUCTOR_DATABASE.find((d) => d.id === hvOpt.nextState.priDeviceId)!;
+  assert.ok(hvPri.Vds_max_V >= 1200, `Expected >=1200V primary switch for 800V bus, got ${hvPri.id}`);
+  assert.ok(hvRes.D_applied_max <= 0.91, `Expected D_applied_max <= 0.91, got ${hvRes.D_applied_max}`);
+  const hvDangers = evaluateDesignAlerts({
+    dcdcState: hvOpt.nextState,
+    dcdcRes: hvRes,
+    acdcState: baseAc,
+    acdcRes: baseAcRes,
+  }).danger.filter((a) => a.domain === 'dcdc');
+  assert.equal(hvDangers.length, 0);
+
+  // AC-DC light load 240V -> 400V 500W solves with 0 AC-DC alerts
+  const acLightCand = { ...baseAc, Vac_rms_V: 240, Vdc_bus_V: 400, Pout_W: 500, topology: '1ph-totem-pfc' as const };
+  const acLightOpt = optimizeAcDcUnlocked(baseAc, acLightCand, null, ACDC_DEFAULT_LOCKS);
+  const acLightRes = solveAcDcDesign(acLightOpt.nextState);
+  const acAlerts = evaluateDesignAlerts({
+    acdcState: acLightOpt.nextState,
+    acdcRes: acLightRes,
+    dcdcState: baseDc,
+    dcdcRes: baseDcRes,
+  }).all.filter((a) => a.domain === 'acdc');
+  assert.equal(acAlerts.length, 0, `Expected 0 AC-DC alerts, got: ${acAlerts.map((a) => a.id).join(', ')}`);
+});
+
+test('Lock & turnsRatio sync isolation: locked turnsRatio_n, Np_turns, Ns_turns, and protectedKeys are never overwritten', () => {
+  const base = DCDC_PRESETS[0].state;
+
+  // 1. syncDcdcTurnsRatioState with turnsRatio_n locked does not overwrite turnsRatio_n on Np_turns edit
+  const ratioLocked = syncDcdcTurnsRatioState(
+    { Np_turns: 44 },
+    { ...base, Np_turns: 44, turnsRatio_n: 5.5 },
+    'Np_turns',
+    { turnsRatio_n: true, Np_turns: false, Ns_turns: false }
+  );
+  assert.equal(ratioLocked.turnsRatio_n, 5.5, 'Locked turnsRatio_n must stay unchanged');
+  assert.equal(ratioLocked.Np_turns, 44);
+  assert.equal(ratioLocked.Ns_turns, 8);
+
+  // 2. syncDcdcTurnsRatioState with both Np & Ns locked keeps both untouched when turnsRatio_n is edited
+  const turnsBothLocked = syncDcdcTurnsRatioState(
+    { turnsRatio_n: 4.5 },
+    { ...base, Np_turns: 50, Ns_turns: 8, turnsRatio_n: 4.5 },
+    'turnsRatio_n',
+    { Np_turns: true, Ns_turns: true, turnsRatio_n: false }
+  );
+  assert.equal(turnsBothLocked.Np_turns, 50);
+  assert.equal(turnsBothLocked.Ns_turns, 8);
+  assert.equal(turnsBothLocked.turnsRatio_n, 4.5);
+
+  // 3. optimizeDcDcUnlocked respects locked turnsRatio_n even when user edited Np_turns
+  const optLockedRatio = optimizeDcDcUnlocked(
+    base,
+    { ...base, Np_turns: 46, turnsRatio_n: 6.25 },
+    'Np_turns',
+    { ...DCDC_DEFAULT_LOCKS, turnsRatio_n: true, Np_turns: false, Ns_turns: false }
+  );
+  assert.equal(optLockedRatio.nextState.turnsRatio_n, 6.25, 'Locked turnsRatio_n must not be overwritten after Np_turns edit');
+  assert.equal(optLockedRatio.nextState.Np_turns, 46, 'changedKey Np_turns must stay preserved');
+
+  // 4. protectedKeys preserves multi-key patch fields even when unlocked
+  const optProtected = optimizeDcDcUnlocked(
+    base,
+    { ...base, Co_uF: 333, ESR_Co_mOhm: 9.5 },
+    'Co_uF',
+    DCDC_DEFAULT_LOCKS,
+    ['Co_uF', 'ESR_Co_mOhm']
+  );
+  assert.equal(optProtected.nextState.Co_uF, 333);
+  assert.equal(optProtected.nextState.ESR_Co_mOhm, 9.5);
+});
+
 
 
 

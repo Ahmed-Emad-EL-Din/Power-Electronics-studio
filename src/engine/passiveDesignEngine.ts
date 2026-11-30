@@ -1380,7 +1380,7 @@ export function extractCircuitCapacitors(
       role: 'dc-link-bulk',
       targetC_uF: acdcState.Cdc_uF,
       V_op_pk_V: acdcState.Vdc_bus_V * 1.04,
-      V_min_rated_V: Math.ceil((acdcState.Vdc_bus_V * 1.04) / 0.84),
+      V_min_rated_V: Math.ceil((acdcState.Vdc_bus_V * 1.04) / 0.80),
       I_lf_rms_A: acdcRes.ICdc_lf_rms_A,
       I_hf_rms_A: acdcRes.ICdc_hf_rms_A,
       I_total_rms_A: acdcRes.ICdc_total_rms_A,
@@ -1589,11 +1589,20 @@ export function solveCapacitorBank(
   if (!unitPart) {
     const preferred = READY_COTS_CAPACITORS.filter((c) => req.recommendedDielectrics.includes(c.dielectric));
     const pool = preferred.length > 0 ? preferred : READY_COTS_CAPACITORS;
-    // Pick best voltage & capacitance match
+    const bulkPool =
+      req.role === 'output-filter' && targetC >= 30
+        ? pool.filter((c) => c.dielectric !== 'mlcc-x7r')
+        : pool;
+    const searchPool = bulkPool.length > 0 ? bulkPool : pool;
+    // Pick best voltage & capacitance match (preferring full V_min_rated_V headroom over 0.9x)
     unitPart =
-      pool.find((c) => getEffectiveUnitVoltageRating(req, c) >= req.V_min_rated_V * 0.9 && c.C_uF <= targetC * 1.5) ||
-      pool.find((c) => getEffectiveUnitVoltageRating(req, c) >= req.V_min_rated_V * 0.9) ||
-      pool[0];
+      searchPool.find((c) => getEffectiveUnitVoltageRating(req, c) >= req.V_min_rated_V && c.C_uF <= targetC * 1.5) ||
+      searchPool.find((c) => getEffectiveUnitVoltageRating(req, c) >= req.V_min_rated_V * 0.9 && c.C_uF <= targetC * 1.5) ||
+      searchPool.find((c) => getEffectiveUnitVoltageRating(req, c) >= req.V_min_rated_V) ||
+      searchPool.find((c) => getEffectiveUnitVoltageRating(req, c) >= req.V_min_rated_V * 0.9) ||
+      [...searchPool].sort(
+        (a, b) => getEffectiveUnitVoltageRating(req, b) - getEffectiveUnitVoltageRating(req, a)
+      )[0];
   }
 
   const unitVRatedEff = getEffectiveUnitVoltageRating(req, unitPart);
