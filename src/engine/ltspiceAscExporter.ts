@@ -684,7 +684,7 @@ export function generateDcDcLtspiceAsc(
     144,
     768,
     'V_G1',
-    'PULSE(0 12 0 10n 10n {TON} {TSW})'
+    'PULSE(0 {VGS_DRV} 0 10n 10n {TON} {TSW})'
   );
   asc.flag(144, 752, 'g1');
   asc.wirePath([[144, 752], vg1.pos]);
@@ -696,7 +696,7 @@ export function generateDcDcLtspiceAsc(
     144,
     992,
     'V_G2',
-    'PULSE(0 12 {THALF} 10n 10n {TON} {TSW})'
+    'PULSE(0 {VGS_DRV} {THALF} 10n 10n {TON} {TSW})'
   );
   asc.flag(144, 976, 'g2');
   asc.wirePath([[144, 976], vg2.pos]);
@@ -704,29 +704,66 @@ export function generateDcDcLtspiceAsc(
   asc.gnd(144, 1088);
 
   if (state.topology !== 'llc-hb') {
-    const vg3 = asc.placeVerticalSource(
-      'voltage',
-      544,
-      768,
-      'V_G3',
-      'PULSE(0 12 {TD_A} 10n 10n {TON} {TSW})'
-    );
-    asc.flag(544, 752, 'g3');
-    asc.wirePath([[544, 752], vg3.pos]);
-    asc.wirePath([vg3.neg, [544, 864]]);
-    asc.flag(544, 864, 'sw_b');
+    if (res.isLLC) {
+      const vg3 = asc.placeVerticalSource(
+        'voltage',
+        544,
+        768,
+        'V_G3',
+        'PULSE(0 {VGS_DRV} {TD_A} 10n 10n {TON} {TSW})'
+      );
+      asc.flag(544, 752, 'g3');
+      asc.wirePath([[544, 752], vg3.pos]);
+      asc.wirePath([vg3.neg, [544, 864]]);
+      asc.flag(544, 864, 'sw_b');
 
-    const vg4 = asc.placeVerticalSource(
-      'voltage',
-      544,
-      992,
-      'V_G4',
-      'PULSE(0 12 {TD_B} 10n 10n {TON} {TSW})'
-    );
-    asc.flag(544, 976, 'g4');
-    asc.wirePath([[544, 976], vg4.pos]);
-    asc.wirePath([vg4.neg, [544, 1088]]);
-    asc.gnd(544, 1088);
+      const vg4 = asc.placeVerticalSource(
+        'voltage',
+        544,
+        992,
+        'V_G4',
+        'PULSE(0 {VGS_DRV} {TD_B} 10n 10n {TON} {TSW})'
+      );
+      asc.flag(544, 976, 'g4');
+      asc.wirePath([[544, 976], vg4.pos]);
+      asc.wirePath([vg4.neg, [544, 1088]]);
+      asc.gnd(544, 1088);
+    } else {
+      const bdcmd = asc.placeVerticalSource(
+        'bv',
+        336,
+        864,
+        'B_DCMD',
+        'V=limit(V(comp_node)/4.0,0.12,0.96)'
+      );
+      asc.flag(336, 848, 'd_cmd_dc');
+      asc.wirePath([[336, 848], bdcmd.pos]);
+      asc.gnd(bdcmd.neg[0], bdcmd.neg[1]);
+
+      const bg3 = asc.placeVerticalSource(
+        'bv',
+        544,
+        768,
+        'B_G3',
+        'V={VGS_DRV}*0.5*(1+tanh(60*(sin(2*pi*(time/{TSW})-pi*V(d_cmd_dc)-pi*{TDEAD}/{TSW})-sin(pi*{TDEAD}/{TSW}))))'
+      );
+      asc.flag(544, 752, 'g3');
+      asc.wirePath([[544, 752], bg3.pos]);
+      asc.wirePath([bg3.neg, [544, 864]]);
+      asc.flag(544, 864, 'sw_b');
+
+      const bg4 = asc.placeVerticalSource(
+        'bv',
+        544,
+        992,
+        'B_G4',
+        'V={VGS_DRV}*0.5*(1+tanh(60*(-sin(2*pi*(time/{TSW})-pi*V(d_cmd_dc)-pi*{TDEAD}/{TSW})-sin(pi*{TDEAD}/{TSW}))))'
+      );
+      asc.flag(544, 976, 'g4');
+      asc.wirePath([[544, 976], bg4.pos]);
+      asc.wirePath([bg4.neg, [544, 1088]]);
+      asc.gnd(544, 1088);
+    }
   }
 
   if (useSrMosfet) {
@@ -736,7 +773,7 @@ export function generateDcDcLtspiceAsc(
         720,
         768,
         'B_GSR1',
-        `V=${res.secDevice.tech.includes('SiC') ? 15 : 10}*0.5*(1+tanh(25*(-V(sec_p)-0.05)))`
+        `V=${res.secDevice.tech.includes('SiC') ? 15 : 10}*0.5*(1+tanh(45*(-V(sec_p)-0.07)))`
       );
       asc.flag(720, 752, 'gsr1');
       asc.wirePath([[720, 752], bgsr1.pos]);
@@ -748,7 +785,7 @@ export function generateDcDcLtspiceAsc(
         720,
         992,
         'B_GSR2',
-        `V=${res.secDevice.tech.includes('SiC') ? 15 : 10}*0.5*(1+tanh(25*(-V(sec_n)-0.05)))`
+        `V=${res.secDevice.tech.includes('SiC') ? 15 : 10}*0.5*(1+tanh(45*(-V(sec_n)-0.07)))`
       );
       asc.flag(720, 976, 'gsr2');
       asc.wirePath([[720, 976], bgsr2.pos]);
@@ -761,7 +798,7 @@ export function generateDcDcLtspiceAsc(
         720,
         768,
         'B_GSR1',
-        `V=${srVgsAsc}*0.5*(1+tanh(25*(V(sec_p)-V(v_rect)-0.05)))`
+        `V=${srVgsAsc}*0.5*(1+tanh(45*(V(sec_p)-V(v_rect)-0.07)))`
       );
       asc.flag(720, 752, 'gsr1');
       asc.wirePath([[720, 752], bgsr1.pos]);
@@ -773,7 +810,7 @@ export function generateDcDcLtspiceAsc(
         720,
         992,
         'B_GSR2',
-        `V=${srVgsAsc}*0.5*(1+tanh(25*(-V(sec_p)-0.05)))`
+        `V=${srVgsAsc}*0.5*(1+tanh(45*(-V(sec_p)-0.07)))`
       );
       asc.flag(720, 976, 'gsr2');
       asc.wirePath([[720, 976], bgsr2.pos]);
@@ -785,7 +822,7 @@ export function generateDcDcLtspiceAsc(
         864,
         768,
         'B_GSR3',
-        `V=${srVgsAsc}*0.5*(1+tanh(25*(V(sec_n)-V(v_rect)-0.05)))`
+        `V=${srVgsAsc}*0.5*(1+tanh(45*(V(sec_n)-V(v_rect)-0.07)))`
       );
       asc.flag(864, 752, 'gsr3');
       asc.wirePath([[864, 752], bgsr3.pos]);
@@ -797,7 +834,7 @@ export function generateDcDcLtspiceAsc(
         864,
         992,
         'B_GSR4',
-        `V=${srVgsAsc}*0.5*(1+tanh(25*(-V(sec_n)-0.05)))`
+        `V=${srVgsAsc}*0.5*(1+tanh(45*(-V(sec_n)-0.07)))`
       );
       asc.flag(864, 976, 'gsr4');
       asc.wirePath([[864, 976], bgsr4.pos]);
@@ -874,7 +911,7 @@ export function generateDcDcLtspiceAsc(
       1712,
       896,
       'B_ERR',
-      'V=limit(2.5+1e3*(V(ref_node)-V(fb_node)),0.2,4.8)'
+      'V=limit({D_INIT}*4.0+16.0*(V(ref_node)-V(fb_node))+8000*idt(V(ref_node)-V(fb_node)),0.25,3.85)'
     );
     asc.flag(1712, 880, 'comp_node');
     asc.wirePath([[1712, 880], bErr.pos]);
@@ -888,16 +925,20 @@ export function generateDcDcLtspiceAsc(
   asc.directive(
     X_DIR,
     720,
-    `.param FSW=${fswHz} TSW={1/FSW} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} VGS_DRV=${vgsDrv}`
+    `.param FSW=${fswHz} TSW={1/FSW} TDEAD=${tDead_ns}n D_INIT=${deff.toFixed(4)} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} VGS_DRV=${vgsDrv}`
   );
   asc.directive(
     X_DIR,
     760,
     `.param TON=${tOnHalf_ns}n THALF=${half_ns}n TD_A=${tShiftA}n TD_B=${tShiftB}n`
   );
-  asc.directive(X_DIR, 800, `.ic V(v_out)=${(state.Vout_V * 0.92).toFixed(2)}`);
-  asc.directive(X_DIR, 836, '.options reltol=1m');
-  asc.directive(X_DIR, 872, `.tran 0 ${tStop_us}u 0 25n`);
+  asc.directive(
+    X_DIR,
+    800,
+    `.ic V(v_out)=${(state.Vout_V * 0.94).toFixed(2)} V(comp_node)=${(deff * 4.0).toFixed(3)} V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0`
+  );
+  asc.directive(X_DIR, 836, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2');
+  asc.directive(X_DIR, 872, `.tran 0 ${tStop_us}u 0 ${tStop_us <= 2000 ? '25n' : tStop_us <= 10000 ? '50n' : '100n'}`);
   asc.directive(
     X_DIR,
     912,
@@ -1159,7 +1200,7 @@ export function generateAcDcLtspiceAsc(
     `.param FSW=${fswHz} TSW={1/FSW} VAC_PK=${Vac_pk.toFixed(2)} FLINE=${state.f_line_Hz} VDC_REF=${state.Vdc_bus_V}`
   );
   asc.directive(X_DIR, 736, `.ic V(v_dc)=${state.Vdc_bus_V.toFixed(1)}`);
-  asc.directive(X_DIR, 776, '.options reltol=1m');
+  asc.directive(X_DIR, 776, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2');
   asc.directive(X_DIR, 816, `.tran 0 ${tStop_ms}m 0 250n`);
   asc.directive(X_DIR, 856, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);
   asc.directive(X_DIR, 896, `.meas TRAN Iac_rms RMS I(L_DM) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);
@@ -1236,6 +1277,14 @@ export function generateCombinedSystemLtspiceAsc(
           }
           if (attrLine.includes('{TSW}')) {
             attrLine = attrLine.replace(/\{TSW\}/g, `{${options.tswParamName}}`);
+          }
+          if (options.tswParamName === 'TSW_DC') {
+            if (attrLine.includes('{TDEAD}')) {
+              attrLine = attrLine.replace(/\{TDEAD\}/g, '{TDEAD_DC}');
+            }
+            if (attrLine.includes('{D_INIT}')) {
+              attrLine = attrLine.replace(/\{D_INIT\}/g, '{D_INIT_DC}');
+            }
           }
           symBlock.push(attrLine);
           j++;
@@ -1367,14 +1416,14 @@ export function generateCombinedSystemLtspiceAsc(
   asc.directive(
     80,
     Y_DIR + 40,
-    `.param FSW_DC=${fswDcHz} TSW_DC={1/FSW_DC} VOUT_REF=${dcdcState.Vout_V} TON=${tOnHalf_ns}n THALF=${half_ns}n TD_A=${tShiftA}n TD_B=${tShiftB}n VGS_DRV=${vgsDc}`
+    `.param FSW_DC=${fswDcHz} TSW_DC={1/FSW_DC} TDEAD_DC=${Math.max(20, dcdcState.deadTime_ns)}n D_INIT_DC=${deff.toFixed(4)} VOUT_REF=${dcdcState.Vout_V} TON=${tOnHalf_ns}n THALF=${half_ns}n TD_A=${tShiftA}n TD_B=${tShiftB}n VGS_DRV=${vgsDc}`
   );
   asc.directive(
     80,
     Y_DIR + 80,
-    `.ic V(v_dc)=${acdcState.Vdc_bus_V.toFixed(1)} V(v_out)=${(dcdcState.Vout_V * 0.94).toFixed(2)}`
+    `.ic V(v_dc)=${acdcState.Vdc_bus_V.toFixed(1)} V(v_out)=${(dcdcState.Vout_V * 0.98).toFixed(2)} V(comp_node)=${(deff * 4.0).toFixed(3)} V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0`
   );
-  asc.directive(80, Y_DIR + 120, '.options reltol=1m');
+  asc.directive(80, Y_DIR + 120, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-11 cshunt=1e-13 method=trap trtol=2');
   asc.directive(80, Y_DIR + 160, `.tran 0 ${tStop_ms}m 0 100n`);
   asc.directive(80, Y_DIR + 200, `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);
   asc.directive(80, Y_DIR + 240, `.meas TRAN Vout_avg AVG V(v_out) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`);

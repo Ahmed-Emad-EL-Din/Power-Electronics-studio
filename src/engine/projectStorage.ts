@@ -52,6 +52,8 @@ export function normalizeImportedDcDcState(raw: Partial<DcDcDesignState>): DcDcD
   merged.Lm_uH = finiteOr(raw.Lm_uH, base.Lm_uH, 5, 50000);
   merged.Lo_uH = finiteOr(raw.Lo_uH, base.Lo_uH, 0.5, 5000);
   merged.Co_uF = finiteOr(raw.Co_uF, base.Co_uF, 1, 100000);
+  merged.Rsense_mOhm = finiteOr(raw.Rsense_mOhm, base.Rsense_mOhm, 0.5, 200);
+  merged.Vgs_drive_V = finiteOr(raw.Vgs_drive_V, base.Vgs_drive_V, 5, 22);
 
   if (raw.clampVariant === 'sec-rcd-clamp' && raw.secRcdClampEnabled === undefined) {
     merged.secRcdClampEnabled = true;
