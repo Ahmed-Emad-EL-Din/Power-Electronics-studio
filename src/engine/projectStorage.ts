@@ -37,6 +37,12 @@ export function normalizeImportedDcDcState(raw: Partial<DcDcDesignState>): DcDcD
   merged.Vin_nom_V = finiteOr(raw.Vin_nom_V, base.Vin_nom_V, merged.Vin_min_V, 1500);
   merged.Vin_max_V = finiteOr(raw.Vin_max_V, base.Vin_max_V, merged.Vin_nom_V, 1500);
   merged.Vout_V = finiteOr(raw.Vout_V, base.Vout_V, 3.3, 1200);
+  if (raw.isBatteryCharger !== undefined) merged.isBatteryCharger = Boolean(raw.isBatteryCharger);
+  if (raw.Vout_min_V !== undefined) merged.Vout_min_V = finiteOr(raw.Vout_min_V, merged.Vout_V * 0.72, 3.3, 1200);
+  if (raw.Vout_max_V !== undefined) merged.Vout_max_V = finiteOr(raw.Vout_max_V, merged.Vout_V * 1.18, merged.Vout_V, 1400);
+  if (raw.Iout_max_A !== undefined) merged.Iout_max_A = finiteOr(raw.Iout_max_A, 80, 0.5, 1000);
+  if (raw.Iout_ripple_max_pct !== undefined) merged.Iout_ripple_max_pct = finiteOr(raw.Iout_ripple_max_pct, 30, 2, 100);
+  if (raw.Vout_ripple_max_pct !== undefined) merged.Vout_ripple_max_pct = finiteOr(raw.Vout_ripple_max_pct, 0.5, 0.05, 10);
   merged.Pout_W = finiteOr(raw.Pout_W, base.Pout_W, 50, 250000);
   merged.fsw_kHz = finiteOr(raw.fsw_kHz, base.fsw_kHz, 10, 1500);
   merged.deadTime_ns = finiteOr(raw.deadTime_ns, base.deadTime_ns, 20, 2000);

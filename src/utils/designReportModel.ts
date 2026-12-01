@@ -981,9 +981,15 @@ export function buildDesignReportModel(params: {
           given: `L_o = ${dcdcState.Lo_uH} µH, C_o = ${dcdcState.Co_uF} µF, ESR_Co = ${dcdcState.ESR_Co_mOhm} mΩ, f_rip = ${dcdcRes.fRipple_out_kHz.toFixed(0)} kHz`,
           tex: `\\Delta I_{L_o} = \\frac{(V_{\\text{sec}} - V_{\\text{out}})\\, D_{\\text{eff}}}{L_o\\, f_{\\text{rip}}}, \\quad \\Delta V_{\\text{out,pp}} \\approx \\Delta I_{\\text{net}}\\left(R_{\\text{ESR}} + \\frac{1}{8 f_{\\text{rip}} C_o}\\right)`,
           formulaPlain: 'Delta_ILo = (V_sec - V_out)*D_eff / (Lo*f_rip) ;  Delta_Vout = Delta_Inet * (ESR + 1/(8*f_rip*Co))',
-          substitution: `ΔI_Lo,ph = ${dcdcRes.deltaILo_phase_A.toFixed(2)} App ; ΔI_net = ${dcdcRes.deltaIout_net_A.toFixed(2)} App ; I_Co,rms = ${dcdcRes.ICo_rms_A.toFixed(2)} A`,
-          result: `ΔV_out = ${dcdcRes.Vout_ripple_mVpp.toFixed(1)} mV_pp (${((dcdcRes.Vout_ripple_mVpp / (Vout * 1000)) * 100).toFixed(2)}% of ${Vout}V)`,
-          verdict: { status: 'pass', label: 'Output Ripple Within 1% Limit' },
+          substitution: `ΔI_Lo,ph = ${dcdcRes.deltaILo_phase_A.toFixed(2)} App ; ΔI_net = ${dcdcRes.deltaIout_net_A.toFixed(2)} App (${dcdcRes.Iout_ripple_pct.toFixed(1)}% vs ≤${dcdcRes.Iout_ripple_max_pct.toFixed(0)}%) ; I_Co,rms = ${dcdcRes.ICo_rms_A.toFixed(2)} A`,
+          result: `ΔV_out = ${dcdcRes.Vout_ripple_mVpp.toFixed(1)} mV_pp (${((dcdcRes.Vout_ripple_mVpp / (Vout * 1000)) * 100).toFixed(2)}% of ${Vout}V) · ΔI_out = ${dcdcRes.deltaIout_net_A.toFixed(1)} App (${dcdcRes.Iout_ripple_pct.toFixed(1)}%)`,
+          verdict: {
+            status: dcdcRes.Vout_ripple_ok && dcdcRes.Iout_ripple_ok ? 'pass' : 'warn',
+            label:
+              dcdcRes.Vout_ripple_ok && dcdcRes.Iout_ripple_ok
+                ? `Ripple Within Limits (ΔV ≤ ${dcdcRes.Vout_ripple_max_pct.toFixed(2)}%, ΔI ≤ ${dcdcRes.Iout_ripple_max_pct.toFixed(0)}%)`
+                : 'Output Ripple Exceeds Configured Target',
+          },
         },
       ],
       inductorSchedule: {
@@ -1010,7 +1016,7 @@ export function buildDesignReportModel(params: {
           f_lf_Hz: 120,
           I_hf_rms_A: dcdcRes.ICo_rms_A,
           I_lf_rms_A: 0,
-          V_op_pk_V: dcdcState.Vout_V * 1.05,
+          V_op_pk_V: (dcdcRes.isBatteryCharger ? dcdcRes.Vout_max_V : dcdcState.Vout_V) * 1.05,
           Tamb_C: dcdcState.Tamb_C,
         });
         return [

@@ -763,6 +763,134 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
                 />
               </div>
             </div>
+
+            {/* Battery Charger CC / CV Operating Range */}
+            <div className="col-span-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#090a0d] p-2 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    data-testid="dcdc-battery-charger-toggle"
+                    checked={Boolean(state.isBatteryCharger)}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      applyDcdcPatch({
+                        isBatteryCharger: on,
+                        Vout_min_V: state.Vout_min_V ?? Math.max(12, Number((state.Vout_V * 0.72).toFixed(1))),
+                        Vout_max_V: state.Vout_max_V ?? Number((state.Vout_V * 1.18).toFixed(1)),
+                        Iout_max_A:
+                          state.Iout_max_A ??
+                          Number((state.Pout_W / Math.max(10, state.Vout_V * 0.85)).toFixed(1)),
+                      });
+                    }}
+                    className="rounded border-slate-300 dark:border-slate-600 accent-emerald-600"
+                  />
+                  <span>Battery Charger (CC / CV Window)</span>
+                </label>
+                {state.isBatteryCharger && (
+                  <span
+                    className={`px-1.5 py-0.5 text-[9.5px] font-mono font-semibold rounded ${
+                      res.chargerVoutMaxRegulates && (!res.isLLC || res.llcMinGainReachable)
+                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {res.chargerVoutMaxRegulates && (!res.isLLC || res.llcMinGainReachable)
+                      ? 'WINDOW OK'
+                      : 'CHECK GAIN/DUTY'}
+                  </span>
+                )}
+              </div>
+
+              {state.isBatteryCharger && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <div>
+                      <div className="flex items-center justify-between gap-0.5">
+                        <span className="text-[10px] font-mono text-slate-500 truncate">Vout,min</span>
+                        <LockToggleButton
+                          compact
+                          locked={lockedParams.Vout_min_V}
+                          recentlyAutoUpdated={isAutoUpdated('Vout_min_V')}
+                          onToggle={() => toggleLock('Vout_min_V')}
+                          label="Vout,min"
+                        />
+                      </div>
+                      <input
+                        type="number"
+                        data-testid="dcdc-vout-min-input"
+                        min={5}
+                        max={800}
+                        step={1}
+                        value={state.Vout_min_V ?? Number((state.Vout_V * 0.72).toFixed(1))}
+                        onChange={(e) => setField('Vout_min_V', Math.max(5, Number(e.target.value) || 5))}
+                        className={`w-full mt-0.5 px-1.5 py-1 text-xs font-mono bg-white dark:bg-slate-900 border rounded ${
+                          lockedParams.Vout_min_V ? 'border-amber-500/50' : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between gap-0.5">
+                        <span className="text-[10px] font-mono text-slate-500 truncate">Vout,max</span>
+                        <LockToggleButton
+                          compact
+                          locked={lockedParams.Vout_max_V}
+                          recentlyAutoUpdated={isAutoUpdated('Vout_max_V')}
+                          onToggle={() => toggleLock('Vout_max_V')}
+                          label="Vout,max"
+                        />
+                      </div>
+                      <input
+                        type="number"
+                        data-testid="dcdc-vout-max-input"
+                        min={10}
+                        max={900}
+                        step={1}
+                        value={state.Vout_max_V ?? Number((state.Vout_V * 1.18).toFixed(1))}
+                        onChange={(e) => setField('Vout_max_V', Math.max(10, Number(e.target.value) || 10))}
+                        className={`w-full mt-0.5 px-1.5 py-1 text-xs font-mono bg-white dark:bg-slate-900 border rounded ${
+                          lockedParams.Vout_max_V ? 'border-amber-500/50' : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between gap-0.5">
+                        <span className="text-[10px] font-mono text-slate-500 truncate">Ichg,max</span>
+                        <LockToggleButton
+                          compact
+                          locked={lockedParams.Iout_max_A}
+                          recentlyAutoUpdated={isAutoUpdated('Iout_max_A')}
+                          onToggle={() => toggleLock('Iout_max_A')}
+                          label="Ichg,max"
+                        />
+                      </div>
+                      <input
+                        type="number"
+                        data-testid="dcdc-iout-max-input"
+                        min={1}
+                        max={500}
+                        step={1}
+                        value={state.Iout_max_A ?? Number((state.Pout_W / Math.max(10, state.Vout_V * 0.85)).toFixed(1))}
+                        onChange={(e) => setField('Iout_max_A', Math.max(1, Number(e.target.value) || 1))}
+                        className={`w-full mt-0.5 px-1.5 py-1 text-xs font-mono bg-white dark:bg-slate-900 border rounded ${
+                          lockedParams.Iout_max_A ? 'border-amber-500/50' : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                  <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-1 pt-0.5 border-t border-slate-200 dark:border-slate-800">
+                    <span>
+                      CC {res.Iout_chg_max_A.toFixed(1)} A · CV {res.Vout_max_V.toFixed(1)} V
+                    </span>
+                    <span>
+                      {res.isLLC
+                        ? `M_req ${res.M_req_min.toFixed(2)}–${res.M_req_max.toFixed(2)}`
+                        : `Deff ${(res.Deff_min * 100).toFixed(0)}–${(res.Deff_max * 100).toFixed(0)}%`}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </SidebarSection>
 
@@ -1092,6 +1220,69 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
               </div>
               <div className="mt-0.5 text-[9.5px] font-mono text-slate-500 dark:text-[#727b8e] truncate">
                 {res.Vout_ripple_pct.toFixed(2)}% @ {res.fRipple_out_kHz.toFixed(0)} kHz
+              </div>
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-mono text-slate-500">ΔIout max (%)</span>
+                <LockToggleButton
+                  compact
+                  locked={lockedParams.Iout_ripple_max_pct}
+                  recentlyAutoUpdated={isAutoUpdated('Iout_ripple_max_pct')}
+                  onToggle={() => toggleLock('Iout_ripple_max_pct')}
+                  label="Iout ripple limit"
+                />
+              </div>
+              <input
+                type="number"
+                data-testid="dcdc-iout-ripple-limit-input"
+                min={2}
+                max={100}
+                step={1}
+                value={state.Iout_ripple_max_pct ?? 30}
+                onChange={(e) =>
+                  setField(
+                    'Iout_ripple_max_pct',
+                    Math.max(2, Math.min(100, Number(e.target.value) || 2))
+                  )
+                }
+                className={`w-full mt-0.5 px-1.5 py-1 text-xs font-mono bg-slate-50 dark:bg-slate-900 border rounded ${
+                  lockedParams.Iout_ripple_max_pct
+                    ? 'border-amber-500/50'
+                    : isAutoUpdated('Iout_ripple_max_pct')
+                    ? 'border-emerald-500/70'
+                    : 'border-slate-300 dark:border-slate-700'
+                }`}
+              />
+              <div className="mt-0.5 text-[9.5px] font-mono text-slate-500 dark:text-[#727b8e] truncate">
+                Limit ≤ {res.Iout_ripple_max_A.toFixed(1)} App
+              </div>
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-mono text-slate-500">ΔIout Result</span>
+                <span
+                  className={`text-[9px] font-mono font-semibold px-1 py-0.5 rounded ${
+                    res.Iout_ripple_ok
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {res.Iout_ripple_ok ? 'PASS' : 'HIGH'}
+                </span>
+              </div>
+              <div
+                data-testid="dcdc-iout-ripple-result"
+                className={`mt-0.5 px-1.5 py-1 text-xs font-mono rounded border ${
+                  res.Iout_ripple_ok
+                    ? 'bg-emerald-500/5 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-rose-500/10 border-rose-500/40 text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {res.deltaIout_net_A.toFixed(1)} App
+              </div>
+              <div className="mt-0.5 text-[9.5px] font-mono text-slate-500 dark:text-[#727b8e] truncate">
+                {res.Iout_ripple_pct.toFixed(1)}% · Lφ {res.deltaILo_phase_A.toFixed(1)} A
               </div>
             </div>
             <div>
@@ -1547,7 +1738,7 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
               {res.efficiency_pct.toFixed(2)}%
             </div>
             <div className="text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-500 dark:text-[#727b8e] mt-0.5 truncate">
-              P_loss = {res.Ptotal_loss_W.toFixed(1)} W · ΔV = {res.Vout_ripple_mVpp.toFixed(1)} mVpp
+              ΔV={res.Vout_ripple_mVpp.toFixed(0)}mV · ΔI={res.Iout_ripple_pct.toFixed(1)}%
             </div>
           </div>
 
@@ -1561,7 +1752,11 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
                 : `${(res.Deff_nom * 100).toFixed(1)}%`}
             </div>
             <div className="text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-500 dark:text-[#727b8e] mt-0.5 truncate">
-              {res.isLLC
+              {res.isBatteryCharger
+                ? res.isLLC
+                  ? `Chg ${res.Vout_min_V.toFixed(0)}–${res.Vout_max_V.toFixed(0)}V · M ${res.M_req_min.toFixed(2)}–${res.M_req_max.toFixed(2)}`
+                  : `Chg ${res.Vout_min_V.toFixed(0)}–${res.Vout_max_V.toFixed(0)}V · D ${(res.Deff_min * 100).toFixed(0)}–${(res.Deff_max * 100).toFixed(0)}%`
+                : res.isLLC
                 ? `fn=${res.fn_nom.toFixed(2)} · fr=${res.fr_kHz.toFixed(0)} kHz`
                 : `ΔD=${(res.Dloss_nom * 100).toFixed(1)}% · φ=${res.phaseShift_deg.toFixed(0)}°`}
             </div>
@@ -1818,6 +2013,74 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
         {subTab === 'schematic' && (
           <div className="space-y-4">
             <DcDcSchematicView res={res} />
+
+            {res.isBatteryCharger && res.chargerCurve.length > 0 && (
+              <div
+                data-testid="dcdc-charger-envelope-card"
+                className="bg-white dark:bg-[#11141c] border border-emerald-500/30 rounded-xl p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                  <div>
+                    <div className="text-[13px] font-semibold text-slate-900 dark:text-[#eef0f5]">
+                      Battery Charger CC / CP-CV Operating Window ({res.Vout_min_V.toFixed(1)}–{res.Vout_max_V.toFixed(1)} V · Max {res.Iout_chg_max_A.toFixed(1)} A)
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 dark:text-[#a1a8b8]">
+                      Worst-case ΔIout = {res.deltaIout_net_A.toFixed(1)} App ({res.Iout_ripple_pct.toFixed(1)}% / limit {res.Iout_ripple_max_pct.toFixed(0)}%) ·{' '}
+                      {res.isLLC
+                        ? `M_req ${res.M_req_min.toFixed(2)}–${res.M_req_max.toFixed(2)} (ZVS peak ${res.M_peak_zvs.toFixed(2)})`
+                        : `Deff ${((res.Deff_min ?? 0) * 100).toFixed(1)}–${(res.Deff_max * 100).toFixed(1)}% (Dapp,max ${(res.D_applied_max * 100).toFixed(1)}%)`}
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 text-[11px] font-mono font-semibold rounded border ${
+                      res.chargerVoutMaxRegulates && (!res.isLLC || res.llcMinGainReachable)
+                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {res.chargerVoutMaxRegulates && (!res.isLLC || res.llcMinGainReachable)
+                      ? 'FULL WINDOW REGULATES'
+                      : 'MARGIN / GAIN DEFICIT'}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs font-mono">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                        <th className="py-1.5 pr-3">V_bat (V)</th>
+                        <th className="py-1.5 pr-3">Phase</th>
+                        <th className="py-1.5 pr-3">I_chg (A)</th>
+                        <th className="py-1.5 pr-3">P_out (W)</th>
+                        <th className="py-1.5 pr-3">{res.isLLC ? 'f_sw (kHz)' : 'Deff (Nom)'}</th>
+                        <th className="py-1.5">{res.isLLC ? 'Mode' : 'Duty Margin'}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800/70">
+                      {res.chargerCurve.map((pt, idx) => (
+                        <tr key={idx}>
+                          <td className="py-1.5 pr-3 font-semibold text-slate-900 dark:text-slate-100">{pt.vout_V.toFixed(1)}</td>
+                          <td className="py-1.5 pr-3 text-blue-600 dark:text-blue-400">{pt.phase}</td>
+                          <td className="py-1.5 pr-3">{pt.iout_A.toFixed(1)}</td>
+                          <td className="py-1.5 pr-3">{pt.pout_W.toFixed(0)}</td>
+                          <td className="py-1.5 pr-3">
+                            {res.isLLC ? `${pt.fsw_kHz.toFixed(1)} kHz` : `${(pt.deff * 100).toFixed(1)}%`}
+                          </td>
+                          <td className="py-1.5 text-emerald-600 dark:text-emerald-400">
+                            {res.isLLC
+                              ? pt.fsw_kHz >= res.fr_kHz
+                                ? 'Buck (f > fr)'
+                                : 'Boost (f < fr)'
+                              : pt.deff <= 0.88
+                              ? 'Nominal OK'
+                              : 'High Duty'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
             {/* Governing Equations Table with KaTeX Mathematical Typesetting */}
             <div className="bg-white dark:bg-[#11141c] border border-slate-200 dark:border-white/[0.08] rounded-xl p-4">

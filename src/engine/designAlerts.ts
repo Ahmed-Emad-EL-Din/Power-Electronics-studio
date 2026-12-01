@@ -10,7 +10,7 @@ import {
   DcDcDesignState,
 } from '../data/databases';
 import { AcDcResults } from './acdcEngine';
-import { DcDcResults } from './dcdcEngine';
+import { DcDcResults, solveDcDcDesign } from './dcdcEngine';
 import type { ProjectOutputMode } from './systemCascadeEngine';
 import {
   CustomCapBankLocks,
@@ -441,6 +441,83 @@ export function evaluateDesignAlerts(params: {
     });
   }
 
+  // Battery Charger Wide-Vout Range Checks (Vout,max headroom & LLC Vout,min buck capability)
+  if (dcdcRes.isBatteryCharger && !dcdcRes.chargerVoutMaxRegulates) {
+    const ratioCur = dcdcRes.Np_actual / Math.max(1, dcdcRes.Ns_actual);
+    const nextNpChg = Math.max(2, Math.round(dcdcRes.Np_actual * 0.85));
+    const nextRatioChg = Number((nextNpChg / Math.max(1, dcdcRes.Ns_actual)).toFixed(4));
+    const isDropOut = dcdcRes.isLLC
+      ? dcdcRes.M_peak_zvs < dcdcRes.M_req_max
+      : dcdcRes.D_applied_max >= 0.985;
+    alerts.push({
+      id: 'dcdc-charger-vout-max-headroom',
+      severity: isDropOut ? 'danger' : 'warning',
+      domain: 'dcdc',
+      domainLabel: 'DC-DC',
+      subTab: dcdcRes.isLLC ? 'graphs' : 'schematic',
+      subTabLabel: dcdcRes.isLLC ? 'ZVS & Tank Graphs' : 'Schematic & Equations',
+      title: `Battery Charger Headroom Deficit at Vout,max (${dcdcRes.Vout_max_V.toFixed(1)} V)`,
+      metric: dcdcRes.isLLC
+        ? `M_peak,ZVS = ${dcdcRes.M_peak_zvs.toFixed(2)} vs M_req(Vout,max) = ${dcdcRes.M_req_max.toFixed(2)}`
+        : `D_app(Vout,max, Vin,min) = ${(dcdcRes.D_applied_max * 100).toFixed(1)}% (D_eff ${(dcdcRes.Deff_max * 100).toFixed(1)}%)`,
+      actionHint: dcdcRes.isLLC
+        ? `Lower turns ratio n (${ratioCur.toFixed(2)} → ${nextRatioChg.toFixed(2)}) or reduce Ln = Lm/Lr so CV top-off at ${dcdcRes.Vout_max_V.toFixed(1)} V stays inductive.`
+        : `Lower turns ratio n (${ratioCur.toFixed(2)} → ${nextRatioChg.toFixed(2)}) to charge up to ${dcdcRes.Vout_max_V.toFixed(1)} V at Vin,min = ${dcdcState.Vin_min_V} V.`,
+      fixes: [
+        ...(nextNpChg < dcdcRes.Np_actual
+          ? [
+              {
+                id: 'dcdc-chg-vmax-np-fix',
+                label: `Reduce Turns Np = ${dcdcRes.Np_actual} → ${nextNpChg}T (n = ${nextRatioChg.toFixed(2)})`,
+                impact: `Gives regulation headroom up to Vout,max = ${dcdcRes.Vout_max_V.toFixed(1)} V`,
+                targetKind: 'dcdc' as const,
+                dcdcPatch: { Np_turns: nextNpChg, turnsRatio_n: nextRatioChg },
+              },
+            ]
+          : []),
+        ...(dcdcRes.isLLC ? synthesizeDcdcLlcGainFixes(dcdcState, dcdcRes) : []),
+      ],
+    });
+  }
+
+  if (dcdcRes.isBatteryCharger && dcdcRes.isLLC && !dcdcRes.llcMinGainReachable) {
+    const ratioCur = dcdcRes.Np_actual / Math.max(1, dcdcRes.Ns_actual);
+    const nextNpBuck = Math.max(dcdcRes.Np_actual + 1, Math.round(dcdcRes.Np_actual * 1.15));
+    const nextRatioBuck = Number((nextNpBuck / Math.max(1, dcdcRes.Ns_actual)).toFixed(4));
+    const targetLmBuck = Math.max(15, Math.round(dcdcState.Llk_uH * 3.5));
+    alerts.push({
+      id: 'dcdc-charger-vout-min-buck',
+      severity: 'warning',
+      domain: 'dcdc',
+      domainLabel: 'DC-DC',
+      subTab: 'graphs',
+      subTabLabel: 'ZVS & Tank Graphs',
+      title: `LLC Charger Minimum Buck Gain Limit at Vout,min (${dcdcRes.Vout_min_V.toFixed(1)} V)`,
+      metric: `M_req,min = ${dcdcRes.M_req_min.toFixed(3)} < M(fn=2.4) = ${dcdcRes.M_buck_fn24.toFixed(3)} at Vin,max = ${dcdcState.Vin_max_V} V`,
+      actionHint: `Increase turns ratio n (${ratioCur.toFixed(2)} → ${nextRatioBuck.toFixed(2)}) centered at √(Vmin·Vmax) or lower Ln = Lm/Lr.`,
+      fixes: [
+        {
+          id: 'dcdc-chg-vmin-np-fix',
+          label: `Raise Turns Np = ${dcdcRes.Np_actual} → ${nextNpBuck}T (n = ${nextRatioBuck.toFixed(2)})`,
+          impact: `Centers resonant tank for deep CC buck down to ${dcdcRes.Vout_min_V.toFixed(1)} V`,
+          targetKind: 'dcdc',
+          dcdcPatch: { Np_turns: nextNpBuck, turnsRatio_n: nextRatioBuck },
+        },
+        ...(dcdcState.Lm_uH > targetLmBuck + 5
+          ? [
+              {
+                id: 'dcdc-chg-vmin-lm-fix',
+                label: `Lower Lm = ${dcdcState.Lm_uH} → ${targetLmBuck} µH (Ln ≈ 3.5)`,
+                impact: 'Widens LLC buck & boost gain range across battery CC/CV sweep',
+                targetKind: 'dcdc' as const,
+                dcdcPatch: { Lm_uH: targetLmBuck },
+              },
+            ]
+          : []),
+      ],
+    });
+  }
+
   // 1g. Control Loop Stability & Subharmonic Peaking (Nominal & Worst-Case Low-Line)
   const fcFloor = dcdcRes.isLLC
     ? 2.5
@@ -850,7 +927,7 @@ export function evaluateDesignAlerts(params: {
     const coutCond = {
       fsw_kHz: dcdcRes.fRipple_out_kHz,
       I_hf_rms_A: dcdcRes.ICo_rms_A,
-      V_op_pk_V: dcdcState.Vout_V * 1.05,
+      V_op_pk_V: (dcdcRes.isBatteryCharger ? dcdcRes.Vout_max_V : dcdcState.Vout_V) * 1.05,
       Tamb_C: dcdcState.Tamb_C,
     };
     const coutHyb = solveHybridCapBank(coutCfg, coutCond);
@@ -942,6 +1019,56 @@ export function evaluateDesignAlerts(params: {
           dcdcPatch: { Co_uF: Math.max(dcdcState.Co_uF, reqCo_uF), ESR_Co_mOhm: targetEsr_mOhm },
         },
       ],
+    });
+  }
+
+  // 1l. Output Inductor / Output Current Ripple Limit Check
+  if (!dcdcRes.Iout_ripple_ok) {
+    const iLimitPct = dcdcRes.Iout_ripple_max_pct;
+    const iLimitA = dcdcRes.Iout_ripple_max_A;
+    let loFix = dcdcState.Lo_uH;
+    if (!dcdcRes.isLLC) {
+      let check = dcdcRes;
+      while (!check.Iout_ripple_ok && loFix < 1500) {
+        loFix = Math.min(1500, Math.max(loFix + 2, Math.ceil((loFix * 1.2) / 2) * 2));
+        check = solveDcDcDesign({ ...dcdcState, Lo_uH: loFix });
+      }
+    }
+    const fixes: DesignAlertFix[] = [];
+    if (!dcdcRes.isLLC && loFix > dcdcState.Lo_uH) {
+      fixes.push({
+        id: 'dcdc-iout-ripple-lo-fix',
+        label: `Increase Output Inductor Lo = ${dcdcState.Lo_uH} → ${loFix} µH`,
+        impact: `Cuts output ΔI_out below ${iLimitPct.toFixed(0)}% (${iLimitA.toFixed(1)} App) across operating envelope`,
+        targetKind: 'dcdc',
+        dcdcPatch: { Lo_uH: loFix },
+      });
+    }
+    if (!dcdcRes.isLLC && dcdcState.topology === 'psfb-1ph') {
+      fixes.push({
+        id: 'dcdc-iout-ripple-2ph-fix',
+        label: 'Switch to 2-Phase Interleaved PSFB (Ripple Cancellation)',
+        impact: 'Interleaving 180° out of phase cancels net output current ripple into Cout',
+        targetKind: 'dcdc',
+        dcdcPatch: { topology: 'psfb-2ph' },
+      });
+    }
+    alerts.push({
+      id: 'dcdc-iout-ripple-exceeded',
+      severity: dcdcRes.Iout_ripple_pct > iLimitPct * 1.4 ? 'danger' : 'warning',
+      domain: 'dcdc',
+      domainLabel: 'DC-DC',
+      subTab: 'all-inductors',
+      subTabLabel: 'All Inductors',
+      targetItemId: 'dcdc-out-choke',
+      title: dcdcRes.isLLC
+        ? 'LLC Output Current Ripple Exceeds Target Limit'
+        : 'Output Inductor Current Ripple Exceeds Limit',
+      metric: `ΔI_out = ${dcdcRes.deltaIout_net_A.toFixed(1)} App (${dcdcRes.Iout_ripple_pct.toFixed(1)}%) > ${iLimitPct.toFixed(0)}% max (${iLimitA.toFixed(1)} App)`,
+      actionHint: dcdcRes.isLLC
+        ? 'Increase parallel Cout capacitance / lower ESR, or adjust f_sw closer to f_r.'
+        : `Increase output inductance Lo → ${loFix} µH or enable 2-phase interleaving.`,
+      fixes: fixes.length > 0 ? fixes : undefined,
     });
   }
 
