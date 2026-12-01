@@ -585,6 +585,7 @@ export interface DcDcDesignState {
   Lo_uH: number;          // Output filter inductor L_o (µH)
   Co_uF: number;          // Output filter capacitor C_o (µF)
   ESR_Co_mOhm: number;    // Output capacitor ESR (mΩ)
+  Vout_ripple_max_pct?: number; // Target peak-to-peak output voltage ripple limit (% of Vout)
   cinBank?: HybridCapBankConfig;  // Realistic multi-branch primary DC input capacitor bank
   coutBank?: HybridCapBankConfig; // Realistic multi-branch secondary output capacitor bank
   deadTime_ns: number;    // Primary bridge dead-time (ns)

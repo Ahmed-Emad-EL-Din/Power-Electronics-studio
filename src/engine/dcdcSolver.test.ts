@@ -1027,7 +1027,7 @@ test('Ridley PCMC + Type II (Op-Amp & OTA gm) synthesizes exact plant damping, B
   assert.ok(pcmcOta.fz1_kHz < pcmcOta.fc_actual_kHz && pcmcOta.fp1_kHz > pcmcOta.fc_actual_kHz);
 
   const spice = generateDcDcSpiceNetlist(pcmcOta.state, pcmcOta);
-  assert.ok(spice.includes('G_OTA') && spice.includes('R_OTA_Z') && spice.includes('PCMC Artificial Slope Ramp'));
+  assert.ok(spice.includes('B_OTA') && spice.includes('R_OTA_G') && spice.includes('R_OTA_Z') && spice.includes('PCMC Artificial Slope Ramp'));
 
   const acdcRes = solveAcDcDesign(ACDC_PRESETS[0].state);
   const fw = generateControlFirmwareHeader(pcmcOta.state, pcmcOta, ACDC_PRESETS[0].state, acdcRes);
@@ -1824,18 +1824,18 @@ test('User-configurable simulation stop time propagates across SPICE, LTspice, Q
   }
 });
 
-test('QSPICE PSFB closes voltage regulation loop (V_REF=2.5V, B_COMP/C_COMP, B_G3/B_G4), includes secondary RC snubber, and fixes SR gate threshold', () => {
+test('QSPICE PSFB closes voltage regulation loop (V_REF=2.5V, B_EA/R_COMP_2/C_COMP_1/C_COMP_2, R_IOUT_SNS, B_G3/B_G4), includes secondary RC snubber, and fixes SR gate threshold', () => {
   const dcState = DCDC_PRESETS[0].state;
   const dcRes = solveDcDcDesign(dcState);
   const bundle = generateDcDcQspiceBundle(dcState, dcRes);
 
-  // 1. Feedback divider & closed-loop integrator
-  assert.ok(bundle.qschContent.includes('"182.00k"'), 'Expected 182.00k R_FB_TOP for 48V -> 2.5V divider');
-  assert.ok(bundle.qschContent.includes('"10.00k"'), 'Expected 10.00k R_FB_BOT / R_COMP');
+  // 1. Real Type-II Op-Amp feedback network & inner current loop via R_IOUT_SNS
+  assert.ok(bundle.qschContent.includes(`"${dcRes.R1_kOhm.toFixed(2)}k"`), 'Expected R1_kOhm R_FB_TOP');
   assert.ok(bundle.qschContent.includes('"2.5"'), 'Expected 2.5V V_REF matching divider');
-  assert.ok(bundle.qschContent.includes('C_COMP') && bundle.qschContent.includes('B_DCMD'));
+  assert.ok(bundle.qschContent.includes('B_EA') && bundle.qschContent.includes('R_COMP_2') && bundle.qschContent.includes('C_COMP_1') && bundle.qschContent.includes('C_COMP_2'));
+  assert.ok(bundle.qschContent.includes('R_IOUT_SNS') && bundle.qschContent.includes('B_DCMD') && bundle.qschContent.includes('(V(v_out_l)-V(v_out))*1000.0'));
   assert.ok(bundle.qschContent.includes('B_G3') && bundle.qschContent.includes('B_G4'));
-  assert.ok(bundle.qschContent.includes('.ic V(v_out)={VOUT_REF*0.98} V(comp_node)={D_INIT*4.0}'));
+  assert.ok(bundle.qschContent.includes('.ic V(v_out)={VOUT_REF*0.98} V(v_out_l)={VOUT_REF*0.98} V(comp_node)={D_INIT*4.0}'));
 
   // 2. Secondary RC snubber in QSPICE & SPICE .cir
   assert.ok(bundle.qschContent.includes('R_SNUB') && bundle.qschContent.includes('C_SNUB'));
@@ -1902,7 +1902,7 @@ test('QSPICE & SPICE .cir faithfully represent every topology, clamp, gate-drive
   assert.deepEqual(findQspiceWirePinCollisions(otaBundle.qschContent), []);
   assert.deepEqual(findQspiceUnnamedWireNets(otaBundle.qschContent), []);
   assert.ok(otaBundle.qschContent.includes('D_CLMP1') && otaBundle.qschContent.includes(otaRes.priClampDiode.mpn));
-  assert.ok(otaBundle.qschContent.includes('"1.25"') && otaBundle.qschContent.includes('C_COMP2'));
+  assert.ok(otaBundle.qschContent.includes('"1.25"') && otaBundle.qschContent.includes('B_OTA') && otaBundle.qschContent.includes('C_OTA_2'));
   assert.ok(otaBundle.cirContent.includes('D_CLMP1') && otaBundle.cirContent.includes(otaRes.priClampDiode.mpn) && cdrRes.isLLC === false);
 
   // 3. LLC Full-Bridge + Half-Bridge: Closed-loop PFM VCO (NO PSFB B_DCMD phase shift!)
@@ -2300,9 +2300,9 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
     assert.ok(!asc.includes('cshunt=') && asc.includes('method=gear trtol=7') && asc.includes('V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0'), `${preset.id} .asc enables Gear without cshunt + tank .ic`);
     if (!res.isLLC) {
       assert.ok(qsp.qschContent.includes('tanh(60*('), `${preset.id} .qsch uses sharp tanh(60) PSFB phase-shift gates`);
-      assert.ok(qsp.qschContent.includes('idt(V(ref_node)-V(fb_node))'), `${preset.id} .qsch B_COMP has integral action`);
-      assert.ok(cir.includes('B_DCMD') && cir.includes('B_G3') && cir.includes('idt(V(ref_node)-V(fb_node))'), `${preset.id} .cir uses closed-loop PSFB + integral B_ERR`);
-      assert.ok(asc.includes('B_DCMD') && asc.includes('B_G3') && asc.includes('idt(V(ref_node)-V(fb_node))'), `${preset.id} .asc uses closed-loop PSFB + integral B_ERR`);
+      assert.ok(qsp.qschContent.includes('B_EA') && qsp.qschContent.includes('R_IOUT_SNS'), `${preset.id} .qsch uses real Type-II/III EA + R_IOUT_SNS inner loop`);
+      assert.ok(cir.includes('B_DCMD') && cir.includes('B_G3') && cir.includes('B_EA') && cir.includes('R_IOUT_SNS'), `${preset.id} .cir uses closed-loop PSFB + real EA + R_IOUT_SNS`);
+      assert.ok(asc.includes('B_DCMD') && asc.includes('B_G3') && asc.includes('B_EA') && asc.includes('R_IOUT_SNS'), `${preset.id} .asc uses closed-loop PSFB + real EA + R_IOUT_SNS`);
     }
     if (preset.state.rectMode === 'sync-fet') {
       assert.ok(qsp.qschContent.includes('R_GSR1') && qsp.qschContent.includes('R_GSR2'), `${preset.id} .qsch has external series R_GSR1/2`);
@@ -2342,7 +2342,7 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
   assert.ok(psfb0Qsp.qschContent.includes('V=10*0.5*(1+tanh(120*('), 'Si SR IPP110N20N3 uses 10V gate drive');
   assert.ok(psfb0Qsp.qschContent.includes('«component (1650,400)'), 'D_CLMP2 placed at x=1650 clear of R_ISNS/sw_b');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-2800)'), 'B_DCMD placed at x=-10600');
-  assert.ok(psfb0Qsp.qschContent.includes('«component (-4800,-2800)'), 'B_G3 placed at x=-4800');
+  assert.ok(psfb0Qsp.qschContent.includes('«component (-3400,-2800)'), 'B_G3 placed at x=-3400 clear of B_DCMD');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-4200)'), 'B_G4 placed at x=-10600');
   const sicSrRes = solveDcDcDesign(DCDC_PRESETS[1].state);
   const sicSrQsp = generateDcDcQspiceBundle(DCDC_PRESETS[1].state, sicSrRes);
@@ -2533,10 +2533,228 @@ test('Lock & turnsRatio sync isolation: locked turnsRatio_n, Np_turns, Ns_turns,
   assert.equal(optProtected.nextState.ESR_Co_mOhm, 9.5);
 });
 
+test('Output voltage ripple limit model (Vout_ripple_max_pct), ESR-aware auto-optimizer sizing, lock isolation, alert & AI patch', () => {
+  const base = DCDC_PRESETS[0].state;
+  const acdcState = ACDC_PRESETS[0].state;
+  const acdcRes = solveAcDcDesign(acdcState);
 
+  // 1. Tight ripple limit (0.2% of 48V = 96 mVpp) flags high-ESR undersized filter and triggers dcdc-vout-ripple-exceeded
+  const tightState: DcDcDesignState = {
+    ...base,
+    Co_uF: 200,
+    ESR_Co_mOhm: 15,
+    Vout_ripple_max_pct: 0.2,
+  };
+  const tightRes = solveDcDcDesign(tightState);
+  assert.equal(tightRes.Vout_ripple_max_pct, 0.2);
+  assert.ok(Math.abs(tightRes.Vout_ripple_max_mVpp - 96) < 0.2);
+  assert.equal(tightRes.Vout_ripple_ok, false);
 
+  const alertSummary = evaluateDesignAlerts({
+    dcdcState: tightState,
+    dcdcRes: tightRes,
+    acdcState,
+    acdcRes,
+  });
+  const ripAlert = alertSummary.all.find((a) => a.id === 'dcdc-vout-ripple-exceeded');
+  assert.ok(ripAlert, 'Expected dcdc-vout-ripple-exceeded alert when ripple exceeds Vout_ripple_max_pct');
+  assert.ok(ripAlert.fixes && ripAlert.fixes.length >= 1 && ripAlert.fixes[0].dcdcPatch);
 
+  // 2. Unlocked ESR-aware auto-optimizer sizes Co_uF / ESR_Co_mOhm / Lo_uH so Vout_ripple_ok passes
+  const optRip = optimizeDcDcUnlocked(
+    tightState,
+    tightState,
+    'Vout_ripple_max_pct',
+    { ...DCDC_DEFAULT_LOCKS, Co_uF: false, ESR_Co_mOhm: false, Lo_uH: false, Vout_ripple_max_pct: true }
+  );
+  const optRes = solveDcDcDesign(optRip.nextState);
+  assert.equal(optRip.nextState.Vout_ripple_max_pct, 0.2, 'Locked Vout_ripple_max_pct must stay fixed');
+  assert.equal(optRes.Vout_ripple_ok, true, `Expected optimizer to satisfy 0.2% ripple limit, got ${optRes.Vout_ripple_mVpp} mVpp > ${optRes.Vout_ripple_max_mVpp} mVpp`);
 
+  // 3. Locked Co_uF/ESR_Co_mOhm prevents optimizer from overwriting them even under tight ripple
+  const optLockedCap = optimizeDcDcUnlocked(
+    tightState,
+    tightState,
+    'Pout_W',
+    { ...DCDC_DEFAULT_LOCKS, Co_uF: true, ESR_Co_mOhm: true, Lo_uH: true }
+  );
+  assert.equal(optLockedCap.nextState.Co_uF, 200);
+  assert.equal(optLockedCap.nextState.ESR_Co_mOhm, 15);
 
+  // 4. AI Tool Registry accepts Vout_ripple_max_pct patch cleanly
+  const session = createAiToolSession({ dcdcState: base, acdcState });
+  const toolRes = session.executeTool('simulate_dcdc_patch', {
+    patch: { Vout_ripple_max_pct: 0.35 },
+    commit: true,
+    reason: 'Tighten output voltage ripple limit',
+  });
+  assert.equal(toolRes.committed, true);
+  assert.equal(session.getWorkingState().dcdcState.Vout_ripple_max_pct, 0.35);
+});
 
+test('Closed-loop PSFB current-mode (PCMC/ACMC) vs VMC (Type-III/2P2Z) compensator scaling & R_IOUT_SNS inner loop across QSPICE, SPICE .cir, and LTspice .asc', () => {
+  const base = DCDC_PRESETS[0].state;
 
+  // 1. PCMC (Op-Amp) -> R_IOUT_SNS inner current loop + B_EA/R_EA_P/C_EA_P/R_EA_OUT + R_COMP_2/C_COMP_1/C_COMP_2
+  const pcmcState: DcDcDesignState = { ...base, controlType: 'pcmc', type2Architecture: 'opamp' };
+  const pcmcRes = solveDcDcDesign(pcmcState);
+  const pcmcQsch = generateDcDcQspiceBundle(pcmcState, pcmcRes);
+  const pcmcCir = generateDcDcSpiceNetlist(pcmcState, pcmcRes);
+  const pcmcAsc = generateDcDcLtspiceAsc(pcmcState, pcmcRes);
+
+  for (const [label, txt] of [
+    ['QSPICE', pcmcQsch.qschContent],
+    ['SPICE .cir', pcmcCir],
+    ['LTspice .asc', pcmcAsc],
+  ] as const) {
+    assert.ok(txt.includes('R_IOUT_SNS'), `${label} PCMC includes R_IOUT_SNS shunt`);
+    assert.ok(txt.includes('v_out_l'), `${label} PCMC includes v_out_l inductor sense node`);
+    assert.ok(txt.includes('B_EA') && txt.includes('R_EA_P') && txt.includes('R_EA_OUT'), `${label} PCMC uses buffered Op-Amp EA`);
+    assert.ok(txt.includes('R_COMP_2') && txt.includes('C_COMP_1') && txt.includes('C_COMP_2'), `${label} PCMC includes Type-II passive feedback`);
+    assert.ok(txt.includes('(V(v_out_l)-V(v_out))*1000.0'), `${label} PCMC B_DCMD senses output inductor current via node voltage difference`);
+    assert.ok(!txt.includes('B_ERR'), `${label} must not emit legacy shorted B_ERR`);
+  }
+  assert.ok(!pcmcCir.includes('limit('), 'SPICE .cir uses portable min(max(...)) instead of limit(...)');
+
+  // 2. VMC (Type-III) -> 0.25-scaled R1/R3 + 4x C3 + V(comp_node)*0.25 modulator + V(lead_mid) = VOUT_REF*0.98 .ic
+  const vmcState: DcDcDesignState = { ...base, controlType: 'type-iii' };
+  const vmcRes = solveDcDcDesign(vmcState);
+  const vmcQsch = generateDcDcQspiceBundle(vmcState, vmcRes);
+  const vmcCir = generateDcDcSpiceNetlist(vmcState, vmcRes);
+  const vmcAsc = generateDcDcLtspiceAsc(vmcState, vmcRes);
+
+  assert.deepEqual(findQspiceComponentOverlaps(vmcQsch.qschContent), []);
+  assert.deepEqual(findQspiceWirePinCollisions(vmcQsch.qschContent), []);
+  assert.deepEqual(findQspiceUnnamedWireNets(vmcQsch.qschContent), []);
+  assert.ok(vmcQsch.qschContent.includes('V=limit(V(comp_node)*0.25,0.08,0.92)'));
+  assert.ok(vmcQsch.qschContent.includes('V(lead_mid)={VOUT_REF*0.98}'));
+  assert.ok(vmcCir.includes('V=min(max(V(comp_node)*0.25,0.08),0.92)'));
+  assert.ok(vmcCir.includes(`V(lead_mid)=${(vmcState.Vout_V * 0.98).toFixed(2)}`));
+  assert.ok(vmcAsc.includes('V=limit(V(comp_node)*0.25,0.08,0.92)'));
+  assert.ok(vmcAsc.includes(`V(lead_mid)=${(vmcState.Vout_V * 0.98).toFixed(2)}`));
+});
+
+test('QSPICE schematic layout audit passes with 0 overlaps/collisions/unnamed nets on Sync-FET RCD & all presets', () => {
+  for (const preset of DCDC_PRESETS) {
+    const res = solveDcDcDesign(preset.state);
+    const qsch = generateDcDcQspiceBundle(preset.state, res);
+    assert.deepEqual(
+      findQspiceComponentOverlaps(qsch.qschContent),
+      [],
+      `Expected 0 component overlaps on ${preset.id}`
+    );
+    assert.deepEqual(
+      findQspiceWirePinCollisions(qsch.qschContent),
+      [],
+      `Expected 0 wire/pin collisions on ${preset.id}`
+    );
+    assert.deepEqual(
+      findQspiceUnnamedWireNets(qsch.qschContent),
+      [],
+      `Expected 0 unnamed wire nets on ${preset.id}`
+    );
+  }
+
+  // Exact 400V -> 48V, 1kW, 65kHz Sync-FET + RCD clamp operating point from QSPICE screenshot audit
+  const syncRcdState: DcDcDesignState = {
+    ...DCDC_PRESETS[0].state,
+    Vin_nom_V: 400,
+    Vin_min_V: 360,
+    Vin_max_V: 420,
+    Vout_V: 48,
+    Pout_W: 1000,
+    fsw_kHz: 65,
+    Lo_uH: 38,
+    Co_uF: 155,
+    Rsense_mOhm: 100,
+    turnsRatio_n: 22 / 5,
+    txType: 'full-bridge',
+    rectMode: 'sync-fet',
+    clampVariant: 'sec-rcd-clamp',
+    controlType: 'pcmc',
+  };
+  const syncRcdRes = solveDcDcDesign(syncRcdState);
+  const syncRcdQsch = generateDcDcQspiceBundle(syncRcdState, syncRcdRes);
+  assert.deepEqual(findQspiceComponentOverlaps(syncRcdQsch.qschContent), []);
+  assert.deepEqual(findQspiceWirePinCollisions(syncRcdQsch.qschContent), []);
+  assert.deepEqual(findQspiceUnnamedWireNets(syncRcdQsch.qschContent), []);
+});
+
+test('Proactive control-loop diagnostics catch oscillation/Nyquist/boost/Rsense faults & 1-click fixes restore health', () => {
+  const acdcState = ACDC_PRESETS[0].state;
+  const acdcRes = solveAcDcDesign(acdcState);
+
+  // All 4 shipped presets should report optimal control health and 0 dcdc-ctrl-* alerts
+  for (const preset of DCDC_PRESETS) {
+    const res = solveDcDcDesign(preset.state);
+    assert.equal(res.ctrl_design_health, 'optimal', `Preset ${preset.id} should have optimal control health`);
+    const alerts = evaluateDesignAlerts({
+      dcdcState: preset.state,
+      dcdcRes: res,
+      acdcState,
+      acdcRes,
+    });
+    const ctrlAlerts = alerts.all.filter((a) => a.id.startsWith('dcdc-ctrl-'));
+    assert.equal(
+      ctrlAlerts.length,
+      0,
+      `Expected 0 dcdc-ctrl-* alerts on ${preset.id}, got: ${ctrlAlerts.map((a) => a.id).join(', ')}`
+    );
+  }
+
+  // 1. Type-II VMC across 2nd-order LC filter requiring >72 deg phase boost + Nyquist violation
+  const badVmcState: DcDcDesignState = {
+    ...DCDC_PRESETS[0].state,
+    controlType: '2p2z',
+    fc_target_kHz: 25,
+    pm_target_deg: 65,
+  };
+  const badVmcRes = solveDcDcDesign(badVmcState);
+  assert.notEqual(badVmcRes.ctrl_design_health, 'optimal');
+  assert.equal(badVmcRes.ctrl_nyquist_ok, false);
+  const badVmcAlerts = evaluateDesignAlerts({
+    dcdcState: badVmcState,
+    dcdcRes: badVmcRes,
+    acdcState,
+    acdcRes,
+  });
+  const nyqAlert = badVmcAlerts.all.find((a) => a.id === 'dcdc-ctrl-nyquist-fc');
+  const boostAlert = badVmcAlerts.all.find((a) => a.id === 'dcdc-ctrl-2p2z-boost-limit');
+  assert.ok(nyqAlert && nyqAlert.fixes && nyqAlert.fixes.length > 0);
+  assert.ok(boostAlert && boostAlert.fixes && boostAlert.fixes.length >= 2);
+
+  // Apply 1-click fixes (Type-III VMC + safe fc) and verify recovery
+  const fixedVmcState: DcDcDesignState = {
+    ...badVmcState,
+    ...nyqAlert.fixes[0].dcdcPatch,
+    ...boostAlert.fixes[0].dcdcPatch,
+  };
+  const fixedVmcRes = solveDcDcDesign(fixedVmcState);
+  assert.equal(fixedVmcRes.ctrl_nyquist_ok, true);
+  assert.equal(fixedVmcRes.ctrl_design_health, 'optimal');
+
+  // 2. Weak current-sense voltage (low Rsense) & insufficient slope compensation
+  const weakCsState: DcDcDesignState = {
+    ...DCDC_PRESETS[0].state,
+    controlType: 'pcmc',
+    Rsense_mOhm: 2,
+    slopeFactor_mc: 1.0,
+  };
+  const weakCsRes = solveDcDcDesign(weakCsState);
+  assert.notEqual(weakCsRes.ctrl_design_health, 'optimal');
+  const weakCsAlerts = evaluateDesignAlerts({
+    dcdcState: weakCsState,
+    dcdcRes: weakCsRes,
+    acdcState,
+    acdcRes,
+  });
+  const csAlert = weakCsAlerts.all.find((a) => a.id === 'dcdc-ctrl-cs-headroom');
+  assert.ok(csAlert && csAlert.fixes && csAlert.fixes.length > 0);
+  const fixedCsState: DcDcDesignState = {
+    ...weakCsState,
+    ...csAlert.fixes[0].dcdcPatch,
+    slopeFactor_mc: Math.max(1.75, Number(weakCsRes.mc_min_recommended.toFixed(2))),
+  };
+  const fixedCsRes = solveDcDcDesign(fixedCsState);
+  assert.equal(fixedCsRes.ctrl_design_health, 'optimal');
+});

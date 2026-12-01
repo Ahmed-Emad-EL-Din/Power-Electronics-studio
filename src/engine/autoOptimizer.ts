@@ -26,6 +26,7 @@ export type DcDcLockableKey =
   | 'Lo_uH'
   | 'Co_uF'
   | 'ESR_Co_mOhm'
+  | 'Vout_ripple_max_pct'
   | 'coreId'
   | 'materialId'
   | 'Np_turns'
@@ -99,6 +100,7 @@ export const DCDC_DEFAULT_LOCKS: Record<DcDcLockableKey, boolean> = {
   Lo_uH: false,
   Co_uF: false,
   ESR_Co_mOhm: false,
+  Vout_ripple_max_pct: true,
   coreId: false,
   materialId: false,
   Np_turns: false,
@@ -628,22 +630,44 @@ export function optimizeDcDcUnlocked(
   }
 
   // 10. Output Filter Inductor Lo_uH (PSFB) & Output Filter Capacitor Co_uF + ESR
+  const rippleSpecPct = isCanEdit('Vout_ripple_max_pct')
+    ? 0.4
+    : clamp(next.Vout_ripple_max_pct ?? 0.5, 0.05, 10);
+  const dVrip_target = Math.max(0.01, (rippleSpecPct / 100) * Vout);
+
   if (!isLLC && isCanEdit('Lo_uH')) {
     const V_lo_on = Math.max(2, Vin / n - (isCDR ? Vout * 0.5 : Vout));
     const deltaIL_target = Math.max(0.5, 0.22 * Iout_phase);
-    const loOpt = clamp(
+    let loOpt = clamp(
       Math.round(((V_lo_on * (Deff_est * Tsw * 0.5)) / deltaIL_target) * 1e6),
       2,
       500
     );
-    applyNum('Lo_uH', 'Lo', loOpt, 'µH', 'Targeted ~22% peak-to-peak inductor current ripple');
+    if (!isCanEdit('Co_uF')) {
+      let loRes = solveDcDcDesign({ ...next, Lo_uH: loOpt });
+      while (loRes.Vout_ripple_mVpp > dVrip_target * 1e3 && loOpt < 500) {
+        loOpt = Math.min(500, Math.ceil((loOpt * 1.25) / 2) * 2);
+        loRes = solveDcDcDesign({ ...next, Lo_uH: loOpt });
+      }
+    }
+    applyNum(
+      'Lo_uH',
+      'Lo',
+      loOpt,
+      'µH',
+      !isCanEdit('Co_uF')
+        ? `Sized for ΔI_L & ≤${rippleSpecPct.toFixed(2)}% Vout ripple with locked Co`
+        : 'Targeted ~22% peak-to-peak inductor current ripple'
+    );
   }
 
   if (isCanEdit('Co_uF')) {
     const fRip_Hz = isCDR || nPhases === 2 ? 4 * fsw : 2 * fsw;
-    const dVrip_target = Math.max(0.05, 0.004 * Vout); // 0.4% ripple ceiling
-    const dIL_est = isLLC ? 0.35 * Iout_total : 0.22 * Iout_phase;
-    const cRipple_uF = (dIL_est / (8 * fRip_Hz * dVrip_target)) * 1e6;
+    const dIL_est = isLLC ? 0.35 * Iout_total : solveDcDcDesign(next).deltaIout_net_A;
+    const vCapBudget_V = isCanEdit('ESR_Co_mOhm')
+      ? 0.55 * dVrip_target
+      : Math.max(0.004, dVrip_target - dIL_est * (next.ESR_Co_mOhm * 1e-3));
+    const cRipple_uF = (dIL_est / (8 * fRip_Hz * vCapBudget_V)) * 1e6;
     const dI_step = 0.5 * Iout_total;
     const dVstep_target = Math.max(0.25, 0.025 * Vout); // 2.5% step deviation
     const Lo_H = Math.max(2e-6, next.Lo_uH * 1e-6);
@@ -651,12 +675,22 @@ export function optimizeDcDcUnlocked(
       ? (dI_step / (2 * Math.PI * Math.max(1e3, next.fc_target_kHz * 1e3) * dVstep_target)) * 1e6
       : ((Lo_H * dI_step * dI_step) / (2 * Vout * dVstep_target)) * 1e6;
     const coRaw = Math.max(cRipple_uF, cTransient_uF, (Pout / Math.max(12, Vout)) * 5.5);
-    const coOpt = clamp(Math.ceil(coRaw / 20) * 20, 40, 4000);
-    applyNum('Co_uF', 'Co', coOpt, 'µF', 'Sized for ≤0.4% Vout ripple & ≤2.5% step-load dip');
+    const coOpt = clamp(Math.ceil(coRaw / 20) * 20, 40, 20000);
+    applyNum(
+      'Co_uF',
+      'Co',
+      coOpt,
+      'µF',
+      `Sized for ≤${rippleSpecPct.toFixed(2)}% Vout ripple & ≤2.5% step-load dip`
+    );
   }
 
   if (isCanEdit('ESR_Co_mOhm')) {
-    const esrOpt = clamp(Number((2800 / Math.max(100, next.Co_uF)).toFixed(1)), 0.8, 25);
+    const dIL_est = isLLC ? 0.35 * Iout_total : solveDcDcDesign(next).deltaIout_net_A;
+    const esrCapForRipple =
+      ((isCanEdit('Co_uF') ? 0.45 : 0.7) * dVrip_target * 1e3) / Math.max(0.5, dIL_est);
+    const esrScale = 2800 / Math.max(100, next.Co_uF);
+    const esrOpt = clamp(Number(Math.min(esrScale, esrCapForRipple).toFixed(2)), 0.3, 25);
     applyNum('ESR_Co_mOhm', 'ESR Co', esrOpt, 'mΩ', 'Parallel low-ESR polymer/MLCC bank scaling');
   }
 
@@ -1134,28 +1168,61 @@ export function optimizeDcDcUnlocked(
 
   // 15c. Sync Output Capacitor Bank (Co_uF, ESR_Co_mOhm) with solved COTS BOM bank before Control Tuning
   if (isCanEdit('Co_uF') || isCanEdit('ESR_Co_mOhm')) {
-    const outCapReq: CircuitCapacitorRequirement = {
-      id: 'dcdc-out-cap',
-      designator: 'C_o',
-      name: 'Secondary Output Bulk + Ripple Filter Bank',
-      role: 'output-filter',
-      targetC_uF: next.Co_uF,
-      V_op_pk_V: next.Vout_V * 1.05,
-      V_min_rated_V: Math.ceil((next.Vout_V * 1.05) / 0.78),
-      I_lf_rms_A: 0,
-      I_hf_rms_A: postTxRes.ICo_rms_A,
-      I_total_rms_A: postTxRes.ICo_rms_A,
-      f_sw_kHz: postTxRes.fRipple_out_kHz,
-      Tamb_C: next.Tamb_C,
-      recommendedDielectrics:
-        next.Vout_V > 120 ? ['mkp-dc-link', 'hv-elec'] : ['polymer-hybrid', 'low-z-elec', 'mlcc-x7r'],
-      description: 'Physical output capacitor bank sync target',
-    };
-    const outCapSol = solveCapacitorBank(
-      outCapReq,
+    const vRippleLimit_mVpp = dVrip_target * 1e3;
+    let capTargetTry = next.Co_uF;
+    let outCapSol = solveCapacitorBank(
+      {
+        id: 'dcdc-out-cap',
+        designator: 'C_o',
+        name: 'Secondary Output Bulk + Ripple Filter Bank',
+        role: 'output-filter',
+        targetC_uF: capTargetTry,
+        V_op_pk_V: next.Vout_V * 1.05,
+        V_min_rated_V: Math.ceil((next.Vout_V * 1.05) / 0.78),
+        I_lf_rms_A: 0,
+        I_hf_rms_A: postTxRes.ICo_rms_A,
+        I_total_rms_A: postTxRes.ICo_rms_A,
+        f_sw_kHz: postTxRes.fRipple_out_kHz,
+        Tamb_C: next.Tamb_C,
+        recommendedDielectrics:
+          next.Vout_V > 120 ? ['mkp-dc-link', 'hv-elec'] : ['polymer-hybrid', 'low-z-elec', 'mlcc-x7r'],
+        description: 'Physical output capacitor bank sync target',
+      },
       {},
       { targetC_uF: false, partId: false, seriesCount: false, parallelCount: false }
     );
+    for (let iter = 0; iter < 5; iter++) {
+      const trialCo = isCanEdit('Co_uF') ? Math.max(20, Math.round(outCapSol.bank_C_uF)) : next.Co_uF;
+      const trialEsr = isCanEdit('ESR_Co_mOhm')
+        ? Number(Math.max(0.2, outCapSol.bank_ESR_mOhm).toFixed(2))
+        : next.ESR_Co_mOhm;
+      const ripCheck = solveDcDcDesign({ ...next, Co_uF: trialCo, ESR_Co_mOhm: trialEsr });
+      if (ripCheck.Vout_ripple_mVpp <= vRippleLimit_mVpp || !isCanEdit('Co_uF') || capTargetTry >= 20000) {
+        break;
+      }
+      capTargetTry = Math.min(20000, Math.ceil((capTargetTry * 1.45) / 20) * 20);
+      outCapSol = solveCapacitorBank(
+        {
+          id: 'dcdc-out-cap',
+          designator: 'C_o',
+          name: 'Secondary Output Bulk + Ripple Filter Bank',
+          role: 'output-filter',
+          targetC_uF: capTargetTry,
+          V_op_pk_V: next.Vout_V * 1.05,
+          V_min_rated_V: Math.ceil((next.Vout_V * 1.05) / 0.78),
+          I_lf_rms_A: 0,
+          I_hf_rms_A: postTxRes.ICo_rms_A,
+          I_total_rms_A: postTxRes.ICo_rms_A,
+          f_sw_kHz: postTxRes.fRipple_out_kHz,
+          Tamb_C: next.Tamb_C,
+          recommendedDielectrics:
+            next.Vout_V > 120 ? ['mkp-dc-link', 'hv-elec'] : ['polymer-hybrid', 'low-z-elec', 'mlcc-x7r'],
+          description: 'Physical output capacitor bank sync target',
+        },
+        {},
+        { targetC_uF: false, partId: false, seriesCount: false, parallelCount: false }
+      );
+    }
     if (isCanEdit('Co_uF')) {
       const syncedCo = Math.max(20, Math.round(outCapSol.bank_C_uF));
       applyNum('Co_uF', 'Co', syncedCo, 'µF', `Synced physical ${outCapSol.unitPart.mpn} bank capacitance`);
@@ -1163,6 +1230,18 @@ export function optimizeDcDcUnlocked(
     if (isCanEdit('ESR_Co_mOhm')) {
       const syncedEsr = Number(Math.max(0.2, outCapSol.bank_ESR_mOhm).toFixed(2));
       applyNum('ESR_Co_mOhm', 'ESR Co', syncedEsr, 'mΩ', `Synced physical ${outCapSol.unitPart.mpn} bank ESR`);
+    }
+    const postCapRes = solveDcDcDesign(next);
+    if (!isLLC && postCapRes.Vout_ripple_mVpp > vRippleLimit_mVpp && isCanEdit('Lo_uH')) {
+      let loBoost = next.Lo_uH;
+      let loCheck = postCapRes;
+      while (loCheck.Vout_ripple_mVpp > vRippleLimit_mVpp && loBoost < 500) {
+        loBoost = Math.min(500, Math.ceil((loBoost * 1.25) / 2) * 2);
+        loCheck = solveDcDcDesign({ ...next, Lo_uH: loBoost });
+      }
+      if (loBoost > next.Lo_uH) {
+        applyNum('Lo_uH', 'Lo', loBoost, 'µH', `Increased Lo to meet ≤${rippleSpecPct.toFixed(2)}% ripple limit`);
+      }
     }
   }
 
@@ -1295,7 +1374,7 @@ export function optimizeDcDcUnlocked(
       rthTry = Math.max(0.1, Number((rthTry - 0.05).toFixed(2)));
       verifyRes = solveDcDcDesign({ ...next, Rth_heatsink_CW: rthTry });
     }
-    if (rthTry !== next.Rth_heatsink_CW) {
+      if (rthTry !== next.Rth_heatsink_CW) {
       applyNum(
         'Rth_heatsink_CW',
         'Heatsink Rth',
@@ -1304,6 +1383,22 @@ export function optimizeDcDcUnlocked(
         `Verified primary & secondary Tj ≤ ${tjVerifyCeiling}°C`
       );
     }
+  }
+
+  if (isCanEdit('Vout_ripple_max_pct')) {
+    const ripRes = solveDcDcDesign(next);
+    const ripPct = (ripRes.Vout_ripple_mVpp / Math.max(1, Vout * 10));
+    const optLimitPct =
+      ripPct <= 0.38
+        ? 0.4
+        : clamp(Number((Math.ceil((ripPct * 1.05) * 20) / 20).toFixed(2)), 0.1, 10);
+    applyNum(
+      'Vout_ripple_max_pct',
+      'Ripple Limit',
+      optLimitPct,
+      '%',
+      `Tracks filter output ripple (${ripRes.Vout_ripple_mVpp.toFixed(1)} mVpp)`
+    );
   }
 
   return { nextState: next, changes };

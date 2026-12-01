@@ -1034,6 +1034,68 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
             </div>
             <div>
               <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-mono text-slate-500">ΔVout max (%)</span>
+                <LockToggleButton
+                  compact
+                  locked={lockedParams.Vout_ripple_max_pct}
+                  recentlyAutoUpdated={isAutoUpdated('Vout_ripple_max_pct')}
+                  onToggle={() => toggleLock('Vout_ripple_max_pct')}
+                  label="Vout ripple limit"
+                />
+              </div>
+              <input
+                type="number"
+                min={0.05}
+                max={10}
+                step={0.05}
+                value={state.Vout_ripple_max_pct ?? 0.5}
+                onChange={(e) =>
+                  setField(
+                    'Vout_ripple_max_pct',
+                    Math.max(0.05, Math.min(10, Number(e.target.value) || 0.05))
+                  )
+                }
+                className={`w-full mt-0.5 px-1.5 py-1 text-xs font-mono bg-slate-50 dark:bg-slate-900 border rounded ${
+                  lockedParams.Vout_ripple_max_pct
+                    ? 'border-amber-500/50'
+                    : isAutoUpdated('Vout_ripple_max_pct')
+                    ? 'border-emerald-500/70'
+                    : 'border-slate-300 dark:border-slate-700'
+                }`}
+              />
+              <div className="mt-0.5 text-[9.5px] font-mono text-slate-500 dark:text-[#727b8e] truncate">
+                Limit ≤ {res.Vout_ripple_max_mVpp.toFixed(0)} mVpp
+              </div>
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-mono text-slate-500">ΔVout Result</span>
+                <span
+                  className={`text-[9px] font-mono font-semibold px-1 py-0.5 rounded ${
+                    res.Vout_ripple_ok
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                  }`}
+                >
+                  {res.Vout_ripple_ok ? 'PASS' : 'HIGH'}
+                </span>
+              </div>
+              <div
+                data-testid="dcdc-vout-ripple-result"
+                className={`mt-0.5 px-1.5 py-1 text-xs font-mono rounded border ${
+                  res.Vout_ripple_ok
+                    ? 'bg-emerald-500/5 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-rose-500/10 border-rose-500/40 text-rose-700 dark:text-rose-300'
+                }`}
+              >
+                {res.Vout_ripple_mVpp.toFixed(1)} mVpp
+              </div>
+              <div className="mt-0.5 text-[9.5px] font-mono text-slate-500 dark:text-[#727b8e] truncate">
+                {res.Vout_ripple_pct.toFixed(2)}% @ {res.fRipple_out_kHz.toFixed(0)} kHz
+              </div>
+            </div>
+            <div>
+              <div className="flex items-center justify-between gap-1">
                 <span className="text-[10px] font-mono text-slate-500">Vgs (V)</span>
                 <LockToggleButton
                   compact
@@ -1485,7 +1547,7 @@ export const DcDcWorkbench: React.FC<DcDcWorkbenchProps> = ({
               {res.efficiency_pct.toFixed(2)}%
             </div>
             <div className="text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-500 dark:text-[#727b8e] mt-0.5 truncate">
-              P_loss = {res.Ptotal_loss_W.toFixed(1)} W
+              P_loss = {res.Ptotal_loss_W.toFixed(1)} W · ΔV = {res.Vout_ripple_mVpp.toFixed(1)} mVpp
             </div>
           </div>
 
