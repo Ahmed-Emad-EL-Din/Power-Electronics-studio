@@ -74,6 +74,7 @@ import {
 import {
   extractQspiceComponents,
   findQspiceComponentOverlaps,
+  findQspiceOffGridSnapItems,
   findQspiceUnnamedWireNets,
   findQspiceWirePinCollisions,
 } from './qspiceExporter';
@@ -2342,7 +2343,7 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
   // Si SR vs SiC SR drive voltage & non-overlapping D_CLMP2/B_DCMD/B_G3/B_G4 coordinates
   const psfb0Qsp = generateDcDcQspiceBundle(DCDC_PRESETS[0].state, psfb400Res);
   assert.ok(psfb0Qsp.qschContent.includes('V=10*0.5*(1+tanh(120*('), 'Si SR IPP110N20N3 uses 10V gate drive');
-  assert.ok(psfb0Qsp.qschContent.includes('«component (1650,400)'), 'D_CLMP2 placed at x=1650 clear of R_ISNS/sw_b');
+  assert.ok(psfb0Qsp.qschContent.includes('«component (1700,400)'), 'D_CLMP2 placed on 100-unit snap grid at x=1700 clear of R_ISNS/sw_b');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-2800)'), 'B_DCMD placed at x=-10600');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-3400,-2800)'), 'B_G3 placed at x=-3400 clear of B_DCMD');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-4200)'), 'B_G4 placed at x=-10600');
@@ -2681,6 +2682,69 @@ test('QSPICE schematic layout audit passes with 0 overlaps/collisions/unnamed ne
   assert.deepEqual(findQspiceComponentOverlaps(syncRcdQsch.qschContent), []);
   assert.deepEqual(findQspiceWirePinCollisions(syncRcdQsch.qschContent), []);
   assert.deepEqual(findQspiceUnnamedWireNets(syncRcdQsch.qschContent), []);
+  assert.deepEqual(findQspiceOffGridSnapItems(syncRcdQsch.qschContent), []);
+});
+
+test('QSPICE schematics strictly align to 100-unit snap grid and embed ready-to-play .plot directives', () => {
+  const assertPlotDirectivesValid = (label: string, qschText: string) => {
+    const plotLines = qschText.split(/\r?\n/).filter((l) => l.includes('.plot '));
+    assert.ok(plotLines.length >= 4, `Expected >=4 .plot directives in ${label}, got ${plotLines.length}`);
+    const comps = extractQspiceComponents(qschText);
+    const compRefs = new Set(comps.map((c) => c.ref));
+    const nets = new Set<string>();
+    for (const raw of qschText.split(/\r?\n/)) {
+      const t = raw.trim();
+      const wm = t.match(/^«wire\s+\(-?\d+,-?\d+\)\s+\(-?\d+,-?\d+\)\s+"([^"]*)"»$/);
+      if (wm && wm[1]) nets.add(wm[1]);
+      const nm = t.match(/^«net\s+\(-?\d+,-?\d+\)\s+\d+\s+\d+\s+\d+\s+"([^"]+)"»$/);
+      if (nm) nets.add(nm[1]);
+    }
+    for (const pl of plotLines) {
+      for (const vm of pl.matchAll(/V\(([a-zA-Z0-9_,]+)\)/g)) {
+        for (const net of vm[1].split(',')) {
+          assert.ok(nets.has(net), `Plot net V(${net}) missing in ${label}: ${pl.trim()}`);
+        }
+      }
+      for (const im of pl.matchAll(/I\(([a-zA-Z0-9_]+)\)/g)) {
+        assert.ok(compRefs.has(im[1]), `Plot current I(${im[1]}) missing in ${label}: ${pl.trim()}`);
+      }
+    }
+  };
+
+  for (const preset of DCDC_PRESETS) {
+    const b = generateDcDcQspiceBundle(preset.state, solveDcDcDesign(preset.state));
+    assert.deepEqual(findQspiceOffGridSnapItems(b.qschContent), [], `Off-grid items in DC-DC ${preset.id}`);
+    assert.deepEqual(findQspiceOffGridSnapItems(b.cblockQschContent), [], `Off-grid items in DC-DC _cblock ${preset.id}`);
+    assertPlotDirectivesValid(`DC-DC:${preset.id}`, b.qschContent);
+    assertPlotDirectivesValid(`DC-DC_CB:${preset.id}`, b.cblockQschContent);
+  }
+
+  for (const variant of [
+    { ...DCDC_PRESETS[0].state, clampVariant: 'active-clamp' as const },
+    { ...DCDC_PRESETS[0].state, secClampMode: 'sec-rcd-clamp' as const, secSnubberEnabled: true },
+    { ...DCDC_PRESETS[3].state, topology: 'llc-hb' as const },
+  ]) {
+    const b = generateDcDcQspiceBundle(variant, solveDcDcDesign(variant));
+    assert.deepEqual(findQspiceOffGridSnapItems(b.qschContent), [], `Off-grid items in variant ${variant.topology}/${variant.clampVariant}`);
+    assertPlotDirectivesValid(`VAR:${variant.topology}`, b.qschContent);
+  }
+
+  for (const preset of ACDC_PRESETS) {
+    const b = generateAcDcQspiceBundle(preset.state, solveAcDcDesign(preset.state));
+    assert.deepEqual(findQspiceOffGridSnapItems(b.qschContent), [], `Off-grid items in AC-DC ${preset.id}`);
+    assert.deepEqual(findQspiceOffGridSnapItems(b.cblockQschContent), [], `Off-grid items in AC-DC _cblock ${preset.id}`);
+    assertPlotDirectivesValid(`AC-DC:${preset.id}`, b.qschContent);
+    assertPlotDirectivesValid(`AC-DC_CB:${preset.id}`, b.cblockQschContent);
+  }
+
+  const comb = generateCombinedSystemQspiceBundle(
+    ACDC_PRESETS[0].state,
+    solveAcDcDesign(ACDC_PRESETS[0].state),
+    DCDC_PRESETS[1].state,
+    solveDcDcDesign(DCDC_PRESETS[1].state)
+  );
+  assert.deepEqual(findQspiceOffGridSnapItems(comb.qschContent), [], 'Off-grid items in Combined .qsch');
+  assertPlotDirectivesValid('COMBINED', comb.qschContent);
 });
 
 test('Proactive control-loop diagnostics catch oscillation/Nyquist/boost/Rsense faults & 1-click fixes restore health', () => {
