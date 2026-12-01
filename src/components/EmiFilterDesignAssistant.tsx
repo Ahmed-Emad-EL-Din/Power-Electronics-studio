@@ -16,6 +16,7 @@ import {
   ExternalLink,
   Activity,
   ArrowRightLeft,
+  Sparkles,
 } from 'lucide-react';
 
 export type EmcStandardId = 'cispr32-b' | 'cispr32-a' | 'cispr25-5' | 'mil461-ce102';
@@ -192,6 +193,114 @@ export const EmiFilterDesignAssistant: React.FC<EmiFilterDesignAssistantProps> =
   // Effective ripple frequency seen at the input/output bus
   const f_ripple_kHz = activeFsw_kHz * (state.topology === 'llc-hb' ? 1 : 2) * nPhases;
 
+  // Auto-synthesized EMI capacitor baseline values (used as dynamic defaults for lockable C_X, C_Y, C_d)
+  const autoEmiCaps = useMemo(() => {
+    const std = EMC_STANDARDS[standardId];
+    const eff = Math.max(0.85, res.efficiency_pct / 100);
+    const Pin_W = activePout_W / eff;
+    const Iin_dc_A = Pin_W / Math.max(12, activeVin_V);
+    const D_eff = Math.max(0.15, Math.min(0.92, res.Deff_nom));
+    const I_pulse_pk_A = Iin_dc_A / D_eff;
+    const t_sw_ns = Math.max(6, (res.priDevice.tr_ns + res.priDevice.tf_ns) * 0.5);
+    const t_r_s = t_sw_ns * 1e-9;
+    const f_fund_Hz = activeFsw_kHz * 1e3;
+    const C_Y_bridge_nF = includeY1BridgeCap ? 2.2 : 0;
+    const cmBridgeReduction = includeY1BridgeCap
+      ? res.Cww_pF / (res.Cww_pF + C_Y_bridge_nF * 1000 * 0.35)
+      : 1.0;
+    const C_cm_total_F = (res.Cww_pF * cmBridgeReduction + heatsinkCp_pF) * 1e-12;
+
+    const k_crit = Math.max(1, Math.ceil(150 / activeFsw_kHz));
+    const f_crit_Hz = k_crit * activeFsw_kHz * 1e3;
+    const f_crit_MHz = f_crit_Hz / 1e6;
+    const w = 2 * Math.PI * f_crit_Hz;
+    const L_lisn = 50e-6;
+    const zLisnLine =
+      Math.hypot(5.0 * 50.0, w * L_lisn * 50.0) / Math.hypot(55.0, w * L_lisn);
+    const zLisnDm = 2 * zLisnLine;
+    const zLisnCm = 0.5 * zLisnLine;
+    const sincD = Math.abs(Math.sin(k_crit * Math.PI * D_eff)) / (k_crit * Math.PI * D_eff);
+    const xTr = k_crit * Math.PI * f_fund_Hz * t_r_s;
+    const sincTr = xTr > 1e-4 ? Math.abs(Math.sin(xTr)) / xTr : 1.0;
+    const interleaveFactor = nPhases === 2 && k_crit % 2 === 1 ? 0.22 : 1.0;
+    const I_dm_raw_A = 2 * I_pulse_pk_A * D_eff * Math.max(0.18, sincD) * sincTr * interleaveFactor;
+    const zLocalCap = Math.hypot(0.015, w * 15e-9 - 1 / (w * 10e-6));
+    const dmCurrentSplit = zLocalCap / Math.hypot(zLocalCap + zLisnDm * 0.18, 1.0);
+    const V_dm_unfilt_dBuV =
+      20 * Math.log10(Math.max((I_dm_raw_A / Math.SQRT2) * dmCurrentSplit * zLisnDm * 1e6, 1.0));
+    const V_cm_src_pk_V =
+      ((2 * activeVin_V * 0.55) / (k_crit * Math.PI)) *
+      Math.max(0.25, Math.abs(Math.sin(k_crit * Math.PI * 0.48))) *
+      sincTr;
+    const zCcm = 1 / (w * C_cm_total_F);
+    const V_cm_unfilt_dBuV =
+      20 *
+      Math.log10(
+        Math.max((V_cm_src_pk_V / Math.SQRT2) * (zLisnCm / Math.hypot(zCcm, zLisnCm)) * 1e6, 1.0)
+      );
+    const limits = std.getLimits_dBuV(Math.max(0.15, f_crit_MHz));
+    const Att_DM_req_dB = Math.max(12, V_dm_unfilt_dBuV - limits.avg + safetyMargin_dB);
+    const Att_CM_req_dB = Math.max(16, V_cm_unfilt_dBuV - limits.avg + safetyMargin_dB);
+    const slope_dB_per_dec = 40 * stageCount;
+    const fc_DM_req_Hz = Math.min(
+      f_crit_Hz * 0.45,
+      Math.max(2500, f_crit_Hz / Math.pow(10, Att_DM_req_dB / slope_dB_per_dec))
+    );
+    const fc_CM_req_Hz = Math.min(
+      f_crit_Hz * 0.45,
+      Math.max(3500, f_crit_Hz / Math.pow(10, Att_CM_req_dB / slope_dB_per_dec))
+    );
+
+    const C_Y_max_leak_nF = ((maxLeakage_mA * 1e-3) / (2 * Math.PI * 60 * 250)) * 1e9;
+    const target_CY_per_stage_nF = Math.min(C_Y_max_leak_nF / stageCount, stageCount === 2 ? 10 : 22);
+    const autoCY_nF = snapToSeries(Math.max(2.2, target_CY_per_stage_nF), Y_CAP_NP_SERIES, false);
+    const C_Y_tot_per_stage_F = 2 * autoCY_nF * 1e-9;
+    const L_CM_raw_mH =
+      (1 / (Math.pow(2 * Math.PI * fc_CM_req_Hz, 2) * C_Y_tot_per_stage_F)) * 1e3;
+    const L_CM_stage_mH = snapToSeries(Math.max(0.68, Math.min(33, L_CM_raw_mH)), E12_SERIES, true);
+    const L_lk_from_CM_uH = Number((L_CM_stage_mH * 1000 * 0.0075).toFixed(1));
+    const L_DM_stage_uH = useCmLeakageForDm
+      ? Math.max(8.2, L_lk_from_CM_uH)
+      : snapToSeries(Math.max(10, (activeVin_V / Math.max(Iin_dc_A, 1)) * 1.2), E12_SERIES, true);
+    const C_X_raw_uF =
+      (1 / (Math.pow(2 * Math.PI * fc_DM_req_Hz, 2) * (L_DM_stage_uH * 1e-6))) * 1e6;
+    const autoCX_uF = snapToSeries(Math.max(0.47, Math.min(22, C_X_raw_uF)), E6_SERIES, true);
+    const autoCd_uF = snapToSeries(autoCX_uF * 3.3, E6_SERIES, true);
+    return { autoCX_uF, autoCY_nF, autoCd_uF };
+  }, [
+    standardId,
+    activePout_W,
+    activeVin_V,
+    activeFsw_kHz,
+    nPhases,
+    stageCount,
+    safetyMargin_dB,
+    heatsinkCp_pF,
+    maxLeakage_mA,
+    useCmLeakageForDm,
+    includeY1BridgeCap,
+    res,
+  ]);
+
+  const cxCapLock = useLockableValue<number>(autoEmiCaps.autoCX_uF, false);
+  const cyCapLock = useLockableValue<number>(autoEmiCaps.autoCY_nF, false);
+  const cdCapLock = useLockableValue<number>(autoEmiCaps.autoCd_uF, false);
+
+  const autoSolveEmiCaps = () => {
+    if (!cxCapLock.locked) cxCapLock.resetToAuto();
+    if (!cyCapLock.locked) cyCapLock.resetToAuto();
+    if (!cdCapLock.locked) {
+      if (cxCapLock.locked) {
+        cdCapLock.setManual(snapToSeries(cxCapLock.value * 3.3, E6_SERIES, true));
+      } else {
+        cdCapLock.resetToAuto();
+      }
+    }
+    if (!stageCountLock.locked && emiDesign.worstFilteredMargin_dB < 0) {
+      stageCountLock.setManual(2);
+    }
+  };
+
   const emiDesign = useMemo(() => {
     const std = EMC_STANDARDS[standardId];
     const eff = Math.max(0.85, res.efficiency_pct / 100);
@@ -308,12 +417,9 @@ export const EmiFilterDesignAssistant: React.FC<EmiFilterDesignAssistantProps> =
     );
 
     // Input Common-Mode Components (C_Y,in and L_CM,in)
-    const C_Y_max_leak_nF = ((maxLeakage_mA * 1e-3) / (2 * Math.PI * 60 * 250)) * 1e9;
-    const target_CY_per_stage_nF = Math.min(
-      C_Y_max_leak_nF / stageCount,
-      stageCount === 2 ? 10 : 22
-    );
-    const C_Y_line_nF = snapToSeries(Math.max(2.2, target_CY_per_stage_nF), Y_CAP_NP_SERIES, false);
+    const C_Y_line_nF = cyCapLock.locked
+      ? Math.max(0.47, cyCapLock.value)
+      : autoEmiCaps.autoCY_nF;
     const C_Y_tot_per_stage_F = 2 * C_Y_line_nF * 1e-9;
 
     const L_CM_raw_mH =
@@ -338,9 +444,9 @@ export const EmiFilterDesignAssistant: React.FC<EmiFilterDesignAssistantProps> =
       : snapToSeries(L_DM_target_uH, E12_SERIES, true);
     const L_DM_stage_H = L_DM_stage_uH * 1e-6;
 
-    const C_X_raw_uF =
-      (1 / (Math.pow(2 * Math.PI * fc_DM_req_Hz, 2) * L_DM_stage_H)) * 1e6;
-    const C_X_stage_uF = snapToSeries(Math.max(0.47, Math.min(22, C_X_raw_uF)), E6_SERIES, true);
+    const C_X_stage_uF = cxCapLock.locked
+      ? Math.max(0.1, cxCapLock.value)
+      : autoEmiCaps.autoCX_uF;
     const C_X_stage_F = C_X_stage_uF * 1e-6;
 
     const fc_DM_actual_kHz =
@@ -350,7 +456,9 @@ export const EmiFilterDesignAssistant: React.FC<EmiFilterDesignAssistantProps> =
     const R_in_neg_Ohm = (activeVin_V * activeVin_V) / Math.max(Pin_W, 10);
     const Zin_neg_dBOhm = 20 * Math.log10(Math.max(R_in_neg_Ohm, 0.1));
 
-    const C_d_uF = snapToSeries(C_X_stage_uF * 3.3, E6_SERIES, true);
+    const C_d_uF = cdCapLock.locked
+      ? Math.max(0.47, cdCapLock.value)
+      : snapToSeries(C_X_stage_uF * 3.3, E6_SERIES, true);
     const R_d_ideal_Ohm = Math.sqrt(L_DM_stage_H / C_X_stage_F);
     const R_d_Ohm = snapToSeries(Math.max(0.47, R_d_ideal_Ohm), E12_SERIES, false);
 
@@ -897,6 +1005,13 @@ export const EmiFilterDesignAssistant: React.FC<EmiFilterDesignAssistantProps> =
     activePout_W,
     activeVin_V,
     activeVout_V,
+    autoEmiCaps,
+    cxCapLock.locked,
+    cxCapLock.value,
+    cyCapLock.locked,
+    cyCapLock.value,
+    cdCapLock.locked,
+    cdCapLock.value,
     nPhases,
     f_ripple_kHz,
     state.Co_uF,
@@ -1012,6 +1127,27 @@ export const EmiFilterDesignAssistant: React.FC<EmiFilterDesignAssistantProps> =
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={autoSolveEmiCaps}
+            className="px-2.5 py-1 text-[11px] font-mono bg-blue-600 hover:bg-blue-500 text-white rounded font-semibold inline-flex items-center gap-1 cursor-pointer"
+            title="Auto-solve unlocked EMI filter capacitors (C_X, C_Y, C_d) for CISPR margin, leakage limit, and Middlebrook stability"
+          >
+            <Sparkles className="w-3 h-3" /> Auto-Solve EMI Caps (Unlocked)
+          </button>
+          {(cxCapLock.locked || cyCapLock.locked || cdCapLock.locked) && (
+            <button
+              type="button"
+              onClick={() => {
+                cxCapLock.resetToAuto();
+                cyCapLock.resetToAuto();
+                cdCapLock.resetToAuto();
+              }}
+              className="px-2.5 py-1 text-[11px] font-mono bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 rounded cursor-pointer"
+            >
+              Unlock EMI Caps
+            </button>
+          )}
           {isSandboxDirty && (
             <button
               type="button"
@@ -1321,13 +1457,41 @@ export const EmiFilterDesignAssistant: React.FC<EmiFilterDesignAssistantProps> =
                   {stageCount}× Stage ({useCmLeakageForDm ? 'LCM L_lk' : 'Kool Mµ'})
                 </div>
               </div>
-              <div className="p-2 rounded bg-slate-950/60 border border-slate-800">
-                <div className="text-[10px] text-slate-400">Rec. Input X-Capacitor</div>
-                <div className="text-sm font-bold text-emerald-300">
-                  C_X,in = {emiDesign.C_X_stage_uF} µF
+              <div className="p-2 rounded bg-slate-950/60 border border-slate-800 space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] text-slate-400">Input X-Cap (C_X,in)</span>
+                  <LockToggleButton compact locked={cxCapLock.locked} onToggle={cxCapLock.toggleLock} label="Input X-Cap C_X" />
                 </div>
-                <div className="text-[10px] text-slate-500">
-                  {stageCount + 1}× MKP Safety Film
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    step={0.1}
+                    min={0.1}
+                    max={47}
+                    value={emiDesign.C_X_stage_uF}
+                    onChange={(e) => cxCapLock.setManual(Math.max(0.1, Number(e.target.value) || 0.47))}
+                    className={`w-16 px-1.5 py-0.5 text-xs font-bold rounded bg-slate-900 border tabular-nums text-emerald-300 ${
+                      cxCapLock.locked ? 'border-amber-500/70' : 'border-slate-700'
+                    }`}
+                  />
+                  <span className="text-[11px] text-slate-400">µF ({stageCount + 1}×)</span>
+                </div>
+                <div className="flex items-center justify-between gap-1 pt-0.5 border-t border-slate-800/80">
+                  <span className="text-[10px] text-slate-400">Damper C_d (µF):</span>
+                  <div className="inline-flex items-center gap-1">
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={0.47}
+                      max={100}
+                      value={emiDesign.C_d_uF}
+                      onChange={(e) => cdCapLock.setManual(Math.max(0.47, Number(e.target.value) || 1))}
+                      className={`w-12 px-1 py-0.5 text-[10px] font-mono rounded bg-slate-900 border tabular-nums text-slate-200 ${
+                        cdCapLock.locked ? 'border-amber-500/70' : 'border-slate-700'
+                      }`}
+                    />
+                    <LockToggleButton compact locked={cdCapLock.locked} onToggle={cdCapLock.toggleLock} label="Middlebrook Damper C_d" />
+                  </div>
                 </div>
               </div>
             </div>
@@ -1363,12 +1527,26 @@ export const EmiFilterDesignAssistant: React.FC<EmiFilterDesignAssistantProps> =
                   {stageCount}× {coreType === 'nanocrystalline' ? 'Nanocryst.' : 'MnZn Toroid'}
                 </div>
               </div>
-              <div className="p-2 rounded bg-slate-950/60 border border-slate-800">
-                <div className="text-[10px] text-slate-400">Rec. Input Y2-Capacitor</div>
-                <div className="text-sm font-bold text-emerald-300">
-                  C_Y,in = {emiDesign.C_Y_line_nF} nF/line
+              <div className="p-2 rounded bg-slate-950/60 border border-slate-800 space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10px] text-slate-400">Input Y2-Cap (C_Y,in)</span>
+                  <LockToggleButton compact locked={cyCapLock.locked} onToggle={cyCapLock.toggleLock} label="Input Y2-Cap C_Y" />
                 </div>
-                <div className="text-[10px] text-slate-500">
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={0.47}
+                    max={100}
+                    value={emiDesign.C_Y_line_nF}
+                    onChange={(e) => cyCapLock.setManual(Math.max(0.47, Number(e.target.value) || 2.2))}
+                    className={`w-16 px-1.5 py-0.5 text-xs font-bold rounded bg-slate-900 border tabular-nums ${
+                      emiDesign.I_leak_PE_mA > maxLeakage_mA ? 'text-rose-400 border-rose-500/70' : 'text-emerald-300'
+                    } ${cyCapLock.locked ? 'border-amber-500/70' : 'border-slate-700'}`}
+                  />
+                  <span className="text-[11px] text-slate-400">nF/line</span>
+                </div>
+                <div className={`text-[10px] ${emiDesign.I_leak_PE_mA > maxLeakage_mA ? 'text-rose-400 font-semibold' : 'text-slate-500'}`}>
                   I_PE = {emiDesign.I_leak_PE_mA.toFixed(2)} mA (≤{maxLeakage_mA}mA)
                 </div>
               </div>

@@ -19,8 +19,10 @@ import {
   PerInductorConfig,
   extractCircuitCapacitors,
   extractCircuitInductors,
+  getDefaultHybridCapBank,
   solveCapacitorBank,
   solveCustomInductorDesign,
+  solveHybridCapBank,
 } from './passiveDesignEngine';
 import { computeWindowAnalysis, GapStrategyMode } from '../components/WindingWindowVisualizer';
 import {
@@ -35,6 +37,7 @@ import {
   synthesizeDcdcVoltageFixes,
   synthesizeDcdcWindowFixes,
   synthesizeDcdcZvsFixes,
+  synthesizeHybridBankFixes,
   synthesizeInductorAlertFixes,
 } from './designFixSynthesizer';
 
@@ -841,6 +844,75 @@ export function evaluateDesignAlerts(params: {
     }
   }
 
+  // 1j-hyb. Hybrid Parallel Capacitor Banks (DC-DC C_out & C_in)
+  {
+    const coutCfg = getDefaultHybridCapBank('dcdc-cout', dcdcState);
+    const coutCond = {
+      fsw_kHz: dcdcRes.fRipple_out_kHz,
+      I_hf_rms_A: dcdcRes.ICo_rms_A,
+      V_op_pk_V: dcdcState.Vout_V * 1.05,
+      Tamb_C: dcdcState.Tamb_C,
+    };
+    const coutHyb = solveHybridCapBank(coutCfg, coutCond);
+    if (coutHyb.status !== 'ok') {
+      alerts.push({
+        id: 'dcdc-hybrid-cout-alert',
+        severity: coutHyb.status === 'critical' ? 'danger' : 'warning',
+        domain: 'dcdc',
+        domainLabel: 'DC-DC',
+        subTab: 'capacitors',
+        subTabLabel: 'All Capacitors',
+        targetItemId: 'dcdc-cout',
+        title:
+          coutHyb.status === 'critical'
+            ? 'C_out Hybrid Bank Stress Violation'
+            : 'C_out Hybrid Bank Margin / Anti-Resonance Warning',
+        metric: `${coutHyb.worstVoltageDerating_pct.toFixed(0)}% V · ${coutHyb.worstRippleUtilization_pct.toFixed(0)}% I_rms · L10 ${(coutHyb.minL10Life_hrs / 1000).toFixed(0)}k hrs`,
+        actionHint: coutHyb.statusReason,
+        fixes: synthesizeHybridBankFixes({
+          role: 'dcdc-cout',
+          currentCfg: coutCfg,
+          conditions: coutCond,
+          targetC_uF: dcdcState.Co_uF,
+          maxEsr_mOhm: dcdcRes.ESR_max_for_ripple_mOhm,
+        }),
+      });
+    }
+
+    const cinCfg = getDefaultHybridCapBank('dcdc-cin', dcdcState);
+    const cinIhf = (dcdcState.Pout_W / Math.max(24, dcdcState.Vin_min_V)) * 0.55;
+    const cinCond = {
+      fsw_kHz: dcdcState.fsw_kHz * 2,
+      I_hf_rms_A: cinIhf,
+      V_op_pk_V: dcdcState.Vin_max_V,
+      Tamb_C: dcdcState.Tamb_C,
+    };
+    const cinHyb = solveHybridCapBank(cinCfg, cinCond);
+    if (cinHyb.status !== 'ok') {
+      alerts.push({
+        id: 'dcdc-hybrid-cin-alert',
+        severity: cinHyb.status === 'critical' ? 'danger' : 'warning',
+        domain: 'dcdc',
+        domainLabel: 'DC-DC',
+        subTab: 'capacitors',
+        subTabLabel: 'All Capacitors',
+        targetItemId: 'dcdc-cin',
+        title:
+          cinHyb.status === 'critical'
+            ? 'C_in Hybrid Bank Stress Violation'
+            : 'C_in Hybrid Bank Margin / Anti-Resonance Warning',
+        metric: `${cinHyb.worstVoltageDerating_pct.toFixed(0)}% V · ${cinHyb.worstRippleUtilization_pct.toFixed(0)}% I_rms · L10 ${(cinHyb.minL10Life_hrs / 1000).toFixed(0)}k hrs`,
+        actionHint: cinHyb.statusReason,
+        fixes: synthesizeHybridBankFixes({
+          role: 'dcdc-cin',
+          currentCfg: cinCfg,
+          conditions: cinCond,
+          targetC_uF: dcdcState.Vin_max_V > 500 ? 60 : 100,
+        }),
+      });
+    }
+  }
+
   // 1k. Output Voltage Ripple Limit Check
   if (!dcdcRes.Vout_ripple_ok) {
     const limit_mVpp = dcdcRes.Vout_ripple_max_mVpp;
@@ -1169,6 +1241,43 @@ export function evaluateDesignAlerts(params: {
         metric: `${sol.voltageDerating_pct.toFixed(0)}% V_rated · ${(sol.L10_life_hrs / 1000).toFixed(1)}k hrs L10`,
         actionHint: sol.statusReason,
         fixes: synthesizeCapacitorAlertFixes(req, sol, overrides, locks),
+      });
+    }
+  }
+
+  // 2i. Hybrid Parallel Capacitor Bank (AC-DC C_DC)
+  {
+    const cdcCfg = getDefaultHybridCapBank('acdc-cdc', undefined, acdcState);
+    const cdcCond = {
+      fsw_kHz: acdcRes.f_emi_fundamental_kHz,
+      f_lf_Hz: acdcState.f_line_Hz * 2,
+      I_hf_rms_A: acdcRes.ICdc_hf_rms_A,
+      I_lf_rms_A: acdcRes.ICdc_lf_rms_A,
+      V_op_pk_V: acdcState.Vdc_bus_V * 1.04,
+      Tamb_C: acdcState.capAmbient_C ?? 45,
+    };
+    const cdcHyb = solveHybridCapBank(cdcCfg, cdcCond);
+    if (cdcHyb.status !== 'ok') {
+      alerts.push({
+        id: 'acdc-hybrid-cdc-alert',
+        severity: cdcHyb.status === 'critical' ? 'danger' : 'warning',
+        domain: 'acdc',
+        domainLabel: 'AC-DC',
+        subTab: 'dc-link',
+        subTabLabel: 'All Capacitors & Life',
+        targetItemId: 'acdc-cdc',
+        title:
+          cdcHyb.status === 'critical'
+            ? 'C_DC Hybrid Bank Stress Violation'
+            : 'C_DC Hybrid Bank Margin / Anti-Resonance Warning',
+        metric: `${cdcHyb.worstVoltageDerating_pct.toFixed(0)}% V · ${cdcHyb.worstRippleUtilization_pct.toFixed(0)}% I_rms · L10 ${(cdcHyb.minL10Life_hrs / 1000).toFixed(0)}k hrs`,
+        actionHint: cdcHyb.statusReason,
+        fixes: synthesizeHybridBankFixes({
+          role: 'acdc-cdc',
+          currentCfg: cdcCfg,
+          conditions: cdcCond,
+          targetC_uF: acdcState.Cdc_uF,
+        }),
       });
     }
   }

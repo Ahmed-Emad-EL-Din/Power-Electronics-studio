@@ -259,6 +259,8 @@ export interface DcDcResults {
   Vout_ripple_max_pct: number;
   Vout_ripple_max_mVpp: number;
   Vout_ripple_ok: boolean;
+  Co_min_for_ripple_uF: number;
+  ESR_max_for_ripple_mOhm: number;
   ICo_rms_A: number;
 
   // Magnetics (iGSE + 1D Dowell + Core Saturation B-Im Analysis)
@@ -789,6 +791,13 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
   const Vout_ripple_max_pct = Math.max(0.05, state.Vout_ripple_max_pct ?? 0.5);
   const Vout_ripple_max_mVpp = (Vout_ripple_max_pct / 100) * Vout * 1e3;
   const Vout_ripple_ok = Vout_ripple_mVpp <= Vout_ripple_max_mVpp * 1.005;
+  const Vrip_budget_V = Math.max(1e-3, Vout_ripple_max_mVpp * 1e-3);
+  const Co_min_for_ripple_uF = Number(
+    Math.max(1, (deltaIout_net_A / (8 * fRipple_Hz * (Vrip_budget_V * 0.45))) * 1e6).toFixed(1)
+  );
+  const ESR_max_for_ripple_mOhm = Number(
+    Math.max(0.5, ((Vrip_budget_V * 0.75) / Math.max(0.1, deltaIout_net_A)) * 1e3).toFixed(2)
+  );
 
   // ============================================================================
   // FIX 1: SEPARATE LEADING-LEG vs LAGGING-LEG ZVS ENERGY, DEAD-TIME & RESIDUAL Vds
@@ -2950,6 +2959,8 @@ inline void DcDc_Control_ISR(float v_out_adc, float i_pri_adc) {
     Vout_ripple_max_pct,
     Vout_ripple_max_mVpp,
     Vout_ripple_ok,
+    Co_min_for_ripple_uF,
+    ESR_max_for_ripple_mOhm,
     ICo_rms_A,
     Np_actual,
     Ns_actual,

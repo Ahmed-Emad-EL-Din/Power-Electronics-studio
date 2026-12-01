@@ -8,12 +8,15 @@ import {
   AcDcDesignState,
   CORE_DATABASE,
   DcDcDesignState,
+  HybridCapBankConfig,
   SEMICONDUCTOR_DATABASE,
 } from '../data/databases';
 import { INDUCTOR_CORE_DATABASE } from '../data/passiveDatabase';
 import { AcDcResults, solveAcDcDesign } from './acdcEngine';
 import { DcDcResults, solveDcDcDesign } from './dcdcEngine';
 import {
+  autoSolveCapacitorBank,
+  autoSolveHybridCapBank,
   CapacitorBankSolution,
   CircuitCapacitorRequirement,
   CircuitInductorRequirement,
@@ -22,6 +25,7 @@ import {
   CustomInductorLocks,
   CustomInductorOverrides,
   CustomInductorSolution,
+  HybridCapRole,
   generateCapacitorFixOptions,
   solveCustomInductorDesign,
 } from './passiveDesignEngine';
@@ -38,6 +42,7 @@ export interface DesignAlertFix {
   inductorOverridesPatch?: Partial<CustomInductorOverrides>;
   capacitorOverridesPatch?: Partial<CustomCapBankOverrides>;
   capacitorUnlockMatrix?: boolean;
+  capacitorAutoSolve?: boolean;
   syncToCircuit?: boolean;
 }
 
@@ -853,16 +858,107 @@ export function synthesizeCapacitorAlertFixes(
   overrides: CustomCapBankOverrides,
   locks: CustomCapBankLocks
 ): DesignAlertFix[] {
-  return generateCapacitorFixOptions(req, sol, overrides, locks).map((opt) => ({
-    id: opt.id,
-    label: opt.label,
-    impact: opt.impact,
-    targetKind: 'capacitor' as const,
-    itemId: req.id,
-    capacitorOverridesPatch: opt.overridesPatch,
-    capacitorUnlockMatrix: opt.unlockMatrix,
-    syncToCircuit: opt.syncToCircuit,
-  }));
+  const fixes: DesignAlertFix[] = [];
+  const auto = autoSolveCapacitorBank(req, overrides, locks);
+  const rank = { ok: 0, warning: 1, critical: 2 };
+  if (
+    rank[auto.sol.status] < rank[sol.status] ||
+    auto.sol.parallelCount !== sol.parallelCount ||
+    auto.sol.seriesCount !== sol.seriesCount ||
+    auto.sol.unitPart.id !== sol.unitPart.id
+  ) {
+    fixes.push({
+      id: `cap-auto-solve-${req.id}`,
+      label: `Auto-Solve Unlocked (${auto.sol.seriesCount}S×${auto.sol.parallelCount}P ${auto.sol.unitPart.mpn})`,
+      impact: `C=${auto.sol.bank_C_uF.toFixed(0)} µF · ${auto.sol.voltageDerating_pct.toFixed(0)}% V · ${auto.sol.rippleUtilization_pct.toFixed(0)}% I_rms · L10=${(auto.sol.L10_life_hrs / 1000).toFixed(0)}k hrs (preserves locked fields)`,
+      targetKind: 'capacitor',
+      itemId: req.id,
+      capacitorOverridesPatch: auto.nextOverrides,
+      capacitorAutoSolve: true,
+      syncToCircuit: Boolean(req.syncTarget),
+    });
+  }
+
+  for (const opt of generateCapacitorFixOptions(req, sol, overrides, locks)) {
+    fixes.push({
+      id: opt.id,
+      label: opt.label,
+      impact: opt.impact,
+      targetKind: 'capacitor',
+      itemId: req.id,
+      capacitorOverridesPatch: opt.overridesPatch,
+      capacitorUnlockMatrix: opt.unlockMatrix,
+      syncToCircuit: opt.syncToCircuit,
+    });
+  }
+  return fixes.slice(0, 4);
+}
+
+export function synthesizeHybridBankFixes(opts: {
+  role: HybridCapRole;
+  currentCfg: HybridCapBankConfig;
+  conditions: {
+    fsw_kHz: number;
+    f_lf_Hz?: number;
+    I_hf_rms_A: number;
+    I_lf_rms_A?: number;
+    V_op_pk_V: number;
+    Tamb_C: number;
+  };
+  targetC_uF: number;
+  maxEsr_mOhm?: number;
+}): DesignAlertFix[] {
+  const lockedCount = opts.currentCfg.branches.filter((b) => b.locked).length;
+  const solved = autoSolveHybridCapBank(opts);
+  const lockNote = lockedCount > 0 ? ` · Preserves ${lockedCount} locked branch${lockedCount > 1 ? 'es' : ''}` : '';
+  const summary = `${solved.solution.summaryLabel} (${solved.solution.totalCapEff_uF.toFixed(0)} µF, ${solved.solution.esrEffAtFsw_mOhm.toFixed(1)} mΩ)`;
+
+  if (opts.role === 'acdc-cdc') {
+    return [
+      {
+        id: 'hybrid-autosolve-acdc-cdc',
+        label: `Auto-Solve C_DC Hybrid Bank → ${solved.solution.summaryLabel}`,
+        impact: `${summary} · ${solved.solution.worstVoltageDerating_pct.toFixed(0)}% V · ${solved.solution.worstRippleUtilization_pct.toFixed(0)}% I_rms${lockNote}`,
+        targetKind: 'acdc',
+        itemId: 'acdc-cdc',
+        acdcPatch: {
+          cdcBank: solved.config,
+          Cdc_uF: Math.round(solved.solution.totalCapEff_uF),
+          ESR_Cdc_mOhm: Number(Math.max(0.5, solved.solution.esrEffAtFsw_mOhm).toFixed(1)),
+        },
+      },
+    ];
+  }
+
+  if (opts.role === 'dcdc-cout') {
+    return [
+      {
+        id: 'hybrid-autosolve-dcdc-cout',
+        label: `Auto-Solve C_out Hybrid Bank → ${solved.solution.summaryLabel}`,
+        impact: `${summary} · ${solved.solution.worstVoltageDerating_pct.toFixed(0)}% V · ${solved.solution.worstRippleUtilization_pct.toFixed(0)}% I_rms${lockNote}`,
+        targetKind: 'dcdc',
+        itemId: 'dcdc-cout',
+        dcdcPatch: {
+          coutBank: solved.config,
+          Co_uF: Math.round(solved.solution.totalCapEff_uF),
+          ESR_Co_mOhm: Number(Math.max(0.5, solved.solution.esrEffAtFsw_mOhm).toFixed(2)),
+        },
+      },
+    ];
+  }
+
+  return [
+    {
+      id: 'hybrid-autosolve-dcdc-cin',
+      label: `Auto-Solve C_in Hybrid Bank → ${solved.solution.summaryLabel}`,
+      impact: `${summary} · ${solved.solution.worstVoltageDerating_pct.toFixed(0)}% V · ${solved.solution.worstRippleUtilization_pct.toFixed(0)}% I_rms${lockNote}`,
+      targetKind: 'dcdc',
+      itemId: 'dcdc-cin',
+      dcdcPatch: {
+        cinBank: solved.config,
+      },
+    },
+  ];
 }
 
 export function synthesizeAcDcFixes(
