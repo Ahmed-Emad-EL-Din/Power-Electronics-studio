@@ -504,6 +504,19 @@ export function generateDcDcSpiceNetlist(
     `.meas TRAN Vout_avg AVG V(v_out) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,
     `.meas TRAN Vout_pp PP V(v_out) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,
     `.meas TRAN Ipri_rms RMS I(L_LK) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,
+    `.plot V(v_out) I(R_LOAD)`,
+    state.topology === 'psfb-2ph'
+      ? `.plot V(sw_a,sw_b) I(L_LK) I(L_LK_2)`
+      : `.plot V(sw_a,sw_b) I(L_LK)`,
+    state.txType === 'current-doubler'
+      ? `.plot V(sec_p,sec_n) I(L_OUT1) I(L_OUT2)`
+      : state.txType === 'center-tapped'
+        ? state.topology === 'psfb-2ph'
+          ? `.plot V(sec_ct) I(L_OUT) I(L_OUT_2)`
+          : `.plot V(sec_ct) I(L_OUT)`
+        : state.topology === 'psfb-2ph'
+          ? `.plot V(v_rect) I(L_OUT) I(L_OUT_2)`
+          : `.plot V(v_rect) I(L_OUT)`,
     `.backanno`,
     `.end`
   );
@@ -673,6 +686,11 @@ export function generateAcDcSpiceNetlist(
     `.tran 0 ${tStop_ms}m 0 250n`,
     `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,
     `.meas TRAN Vdc_pp PP V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,
+    `.plot V(v_dc) I(R_LOAD)`,
+    `.plot V(ac_in,ac_n) I(L_DM)`,
+    res.nPhases === 2 || state.topology === 'dual-boost-bridgeless'
+      ? `.plot V(sw1) I(L_PFC1) I(L_PFC2)`
+      : `.plot V(sw1) I(L_PFC1)`,
     `.end`
   );
 
@@ -1002,6 +1020,13 @@ export function generateCombinedSystemSpiceNetlist(
     `.tran 0 ${tStop_ms}m 0 100n`,
     `.meas TRAN Vdc_avg AVG V(v_dc) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,
     `.meas TRAN Vout_avg AVG V(v_out) FROM ${tMeasStart_ms}m TO ${tStop_ms}m`,
+    `.plot V(v_dc) V(v_out) I(R_LOAD)`,
+    acdcRes.nPhases === 2 || acdcState.topology === 'dual-boost-bridgeless'
+      ? `.plot V(ac_in,ac_n) I(L_PFC1) I(L_PFC2)`
+      : `.plot V(ac_in,ac_n) I(L_PFC1)`,
+    dcdcState.txType === 'current-doubler'
+      ? `.plot V(sw_a,sw_b) I(L_LK) I(L_OUT1)`
+      : `.plot V(sw_a,sw_b) I(L_LK) I(L_OUT)`,
     `.backanno`,
     `.end`
   );

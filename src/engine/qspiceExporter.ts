@@ -1338,8 +1338,8 @@ function buildDcDcPowerStageLines(
       netLabel(800, 1400 + dy, swa),
       wire(800, 1400 + dy, 1000, 1400 + dy, swa),
       ...qsymL(`L_LK${suffix}`, `${passives.Llk_uH.toFixed(2)}u`, 1200, 1400 + dy, 2, false, `Rser=${llkRser}`),
-      wire(1400, 1400 + dy, 1700, 1400 + dy, priLk),
-      wire(1700, 1400 + dy, 2100, 1400 + dy, priLk),
+      wire(1400, 1400 + dy, 1800, 1400 + dy, priLk),
+      wire(1800, 1400 + dy, 2100, 1400 + dy, priLk),
       wire(2100, 1400 + dy, 2700, 1400 + dy, priLk),
       netLabel(2300, 1400 + dy, priLk),
       ...qsymC(
@@ -1374,14 +1374,14 @@ function buildDcDcPowerStageLines(
     // Primary Clamp Variant (pri-diode-clamp vs active-clamp vs rc-snubber)
     if (!res.isLLC && state.clampVariant === 'pri-diode-clamp') {
       out.push(
-        ...qsymDiodeNative(`D_CLMP1${suffix}`, res.priClampDiode.mpn, 1700, 2200 + dy, 0, 'left'),
-        wire(1700, 1400 + dy, 1700, 2000 + dy, priLk),
-        wire(1700, 2400 + dy, 1700, 2600 + dy, 'vin_pos'),
-        netLabel(1700, 2600 + dy, 'vin_pos'),
-        ...qsymDiodeNative(`D_CLMP2${suffix}`, res.priClampDiode.mpn, 1700, 400 + dy, 0, 'left'),
-        wire(1700, 600 + dy, 1700, 1400 + dy, priLk),
-        wire(1700, 200 + dy, 1700, 0 + dy, 'GND'),
-        netLabel(1700, 0 + dy, 'GND')
+        ...qsymDiodeNative(`D_CLMP1${suffix}`, res.priClampDiode.mpn, 1800, 2200 + dy, 0, 'left'),
+        wire(1800, 1400 + dy, 1800, 2000 + dy, priLk),
+        wire(1800, 2400 + dy, 1800, 2600 + dy, 'vin_pos'),
+        netLabel(1800, 2600 + dy, 'vin_pos'),
+        ...qsymDiodeNative(`D_CLMP2${suffix}`, res.priClampDiode.mpn, 1800, 400 + dy, 0, 'left'),
+        wire(1800, 600 + dy, 1800, 1400 + dy, priLk),
+        wire(1800, 200 + dy, 1800, 0 + dy, 'GND'),
+        netLabel(1800, 0 + dy, 'GND')
       );
     } else if (!res.isLLC && state.clampVariant === 'active-clamp') {
       const clmpMid = suffix ? `clmp_mid${suffix}` : 'clmp_mid';
@@ -1473,13 +1473,13 @@ function buildDcDcPowerStageLines(
         wire(8900, 1600 + dy, 9800, 1600 + dy, secCt),
         ...(emitSecRcd
           ? [
-              ...qsymDiodeNative(`D_RCD1${suffix}`, res.secRcdDiode.mpn, 6900, 1100 + dy, 0),
+              ...qsymDiodeNative(`D_RCD1${suffix}`, res.secRcdDiode.mpn, 6800, 1100 + dy, 0),
               ...qsymDiodeNative(`D_RCD2${suffix}`, res.secRcdDiode.mpn, 7400, 1100 + dy, 0),
-              netLabel(6900, 900 + dy, secP),
+              netLabel(6800, 900 + dy, secP),
               netLabel(7400, 900 + dy, secN),
               ...qsymC(`C_RCD${suffix}`, cRcdStr, 7900, 500 + dy, 0),
               ...qsymR(`R_RCD${suffix}`, rRcdStr, 8400, 500 + dy, 0),
-              wire(6900, 1300 + dy, 7400, 1300 + dy, rcdClamp),
+              wire(6800, 1300 + dy, 7400, 1300 + dy, rcdClamp),
               wire(7400, 1300 + dy, 7900, 1300 + dy, rcdClamp),
               wire(7900, 1300 + dy, 8400, 1300 + dy, rcdClamp),
               wire(7900, 700 + dy, 7900, 1300 + dy, rcdClamp),
@@ -1571,17 +1571,17 @@ function buildDcDcPowerStageLines(
         ...(emitSecRcd
           ? [
               ...qsymDiodeNative(`D_RCD1${suffix}`, res.secRcdDiode.mpn, 8200, 2000 + dy, 0),
-              ...qsymDiodeNative(`D_RCD2${suffix}`, res.secRcdDiode.mpn, 8700, 2000 + dy, 0),
+              ...qsymDiodeNative(`D_RCD2${suffix}`, res.secRcdDiode.mpn, 8800, 2000 + dy, 0),
               netLabel(8200, 1800 + dy, secP),
-              netLabel(8700, 1800 + dy, secN),
-              ...qsymC(`C_RCD${suffix}`, cRcdStr, 9300, 2000 + dy, 0),
-              ...qsymR(`R_RCD${suffix}`, rRcdStr, 9900, 2000 + dy, 0),
-              wire(8200, 2200 + dy, 8700, 2200 + dy, rcdClamp),
-              wire(8700, 2200 + dy, 9300, 2200 + dy, rcdClamp),
-              wire(9300, 2200 + dy, 9900, 2200 + dy, rcdClamp),
-              netLabel(9000, 2200 + dy, rcdClamp),
-              netLabel(9300, 1800 + dy, 'GND'),
-              netLabel(9900, 1800 + dy, 'GND'),
+              netLabel(8800, 1800 + dy, secN),
+              ...qsymC(`C_RCD${suffix}`, cRcdStr, 9400, 2000 + dy, 0),
+              ...qsymR(`R_RCD${suffix}`, rRcdStr, 10000, 2000 + dy, 0),
+              wire(8200, 2200 + dy, 8800, 2200 + dy, rcdClamp),
+              wire(8800, 2200 + dy, 9400, 2200 + dy, rcdClamp),
+              wire(9400, 2200 + dy, 10000, 2200 + dy, rcdClamp),
+              netLabel(9100, 2200 + dy, rcdClamp),
+              netLabel(9400, 1800 + dy, 'GND'),
+              netLabel(10000, 1800 + dy, 'GND'),
             ]
           : []),
         ...(emitSecSnubber
@@ -1683,8 +1683,10 @@ function buildDcDcPowerStageLines(
         wire(7000, 900 + dy, sx2, 900 + dy, secN),
 
         wire(sx1, 1600 + dy, sx2, 1600 + dy, vRectSec),
-        wire(sx2, 1600 + dy, 9000, 1600 + dy, vRectSec),
-        wire(9000, 1600 + dy, 10100, 1600 + dy, vRectSec),
+        wire(sx2, 1600 + dy, 8400, 1600 + dy, vRectSec),
+        wire(8400, 1600 + dy, 9000, 1600 + dy, vRectSec),
+        wire(9000, 1600 + dy, 9300, 1600 + dy, vRectSec),
+        wire(9300, 1600 + dy, 10100, 1600 + dy, vRectSec),
         wire(9000, 1600 + dy, 9000, 1800 + dy, vRectSec),
         netLabel(9000, 1800 + dy, vRectSec),
         wire(sx1, 1200 + dy, sx1, 600 + dy, secP),
@@ -1699,16 +1701,16 @@ function buildDcDcPowerStageLines(
         // Optional Secondary Coil RCD Clamp (D_RCD + C_RCD || R_RCD)
         ...(emitSecRcd
           ? [
-              ...qsymDiodeNative(`D_RCD${suffix}`, res.secRcdDiode.mpn, 8500, 2300 + dy, 0),
-              wire(8500, 1600 + dy, 8500, 2100 + dy, vRectSec),
-              ...qsymC(`C_RCD${suffix}`, cRcdStr, 9000, 2700 + dy, 0),
-              ...qsymR(`R_RCD${suffix}`, rRcdStr, 9700, 2700 + dy, 0),
-              wire(8500, 2500 + dy, 8500, 2900 + dy, rcdClamp),
-              wire(8500, 2900 + dy, 9000, 2900 + dy, rcdClamp),
-              wire(9000, 2900 + dy, 9700, 2900 + dy, rcdClamp),
-              netLabel(8700, 2900 + dy, rcdClamp),
-              netLabel(9000, 2500 + dy, 'GND'),
-              netLabel(9700, 2500 + dy, 'GND'),
+              ...qsymDiodeNative(`D_RCD${suffix}`, res.secRcdDiode.mpn, 8400, 2400 + dy, 0),
+              wire(8400, 1600 + dy, 8400, 2200 + dy, vRectSec),
+              ...qsymC(`C_RCD${suffix}`, cRcdStr, 9000, 2800 + dy, 0),
+              ...qsymR(`R_RCD${suffix}`, rRcdStr, 9700, 2800 + dy, 0),
+              wire(8400, 2600 + dy, 8400, 3000 + dy, rcdClamp),
+              wire(8400, 3000 + dy, 9000, 3000 + dy, rcdClamp),
+              wire(9000, 3000 + dy, 9700, 3000 + dy, rcdClamp),
+              netLabel(8700, 3000 + dy, rcdClamp),
+              netLabel(9000, 2600 + dy, 'GND'),
+              netLabel(9700, 2600 + dy, 'GND'),
             ]
           : []),
 
@@ -1789,8 +1791,8 @@ function buildDcDcPowerStageLines(
  */
 function buildDcDcPlotDirectives(
   state: DcDcDesignState,
-  res: DcDcResults,
-  isCblock: boolean,
+  _res: DcDcResults,
+  _isCblock: boolean,
   x: number,
   yStart: number
 ): string[] {
@@ -1801,53 +1803,39 @@ function buildDcDcPlotDirectives(
   const outIndPlot =
     state.txType === 'current-doubler'
       ? isTwoPhase
-        ? '.plot I(L_OUT1) I(L_OUT2) I(L_OUT1_2) I(L_OUT2_2)'
-        : '.plot I(L_OUT1) I(L_OUT2) V(sec_p) V(sec_n)'
+        ? '.plot V(sec_p,sec_n) I(L_OUT1) I(L_OUT2)'
+        : '.plot V(sec_p,sec_n) I(L_OUT1) I(L_OUT2)'
       : state.txType === 'center-tapped'
         ? isTwoPhase
-          ? '.plot I(L_OUT) I(L_OUT_2) V(sec_ct)'
-          : '.plot I(L_OUT) V(sec_ct)'
+          ? '.plot V(sec_ct) I(L_OUT) I(L_OUT_2)'
+          : '.plot V(sec_ct) I(L_OUT)'
         : isTwoPhase
-          ? '.plot I(L_OUT) I(L_OUT_2) V(v_rect_sec)'
-          : '.plot I(L_OUT) V(v_rect_sec)';
-  const ctrlPlot = isCblock
-    ? state.topology === 'llc-hb'
-      ? '.plot V(comp_node) V(g1) V(g2)'
-      : '.plot V(comp_node) V(g1) V(g3)'
-    : res.isLLC
-      ? state.topology === 'llc-hb'
-        ? '.plot V(comp_node) V(g1) V(g2)'
-        : '.plot V(comp_node) V(g1) V(g3)'
-      : '.plot V(comp_node) V(d_cmd_dc) V(g1) V(g3)';
+          ? '.plot V(v_rect_sec) I(L_OUT) I(L_OUT_2)'
+          : '.plot V(v_rect_sec) I(L_OUT)';
 
   return [
     directiveText(x, yStart, '.plot V(v_out) I(R_LOAD)', 1),
     directiveText(x, yStart - 300, tankPlot, 1),
     directiveText(x, yStart - 600, outIndPlot, 1),
-    directiveText(x, yStart - 900, ctrlPlot, 1),
   ];
 }
 
 function buildAcDcPlotDirectives(
   state: AcDcDesignState,
   res: AcDcResults,
-  isCblock: boolean,
+  _isCblock: boolean,
   x: number,
   yStart: number
 ): string[] {
   const hasTwoPhases = res.nPhases === 2 || state.topology === 'dual-boost-bridgeless';
-  const boostPlot = hasTwoPhases ? '.plot I(L_PFC1) I(L_PFC2)' : '.plot I(L_PFC1)';
-  const ctrlPlot = isCblock
-    ? hasTwoPhases
-      ? '.plot V(il_sns) V(gpfc1) V(gpfc2)'
-      : '.plot V(il_sns) V(gpfc1)'
-    : '.plot V(i_ref) V(d_cmd) V(gpfc1)';
+  const boostPlot = hasTwoPhases
+    ? '.plot V(sw1) I(L_PFC1) I(L_PFC2)'
+    : '.plot V(sw1) I(L_PFC1)';
 
   return [
     directiveText(x, yStart, '.plot V(v_dc) I(R_LOAD)', 1),
     directiveText(x, yStart - 300, '.plot V(ac_in,ac_n) I(L_DM)', 1),
     directiveText(x, yStart - 600, boostPlot, 1),
-    directiveText(x, yStart - 900, ctrlPlot, 1),
   ];
 }
 
@@ -1861,19 +1849,20 @@ function buildCombinedPlotDirectives(
   const pfcHasTwoPhases =
     acdcRes.nPhases === 2 || acdcState.topology === 'dual-boost-bridgeless';
   const dcIsTwoPhase = dcdcState.topology === 'psfb-2ph';
-  const pfcPlot = pfcHasTwoPhases ? '.plot I(L_PFC1) I(L_PFC2)' : '.plot I(L_PFC1)';
+  const pfcPlot = pfcHasTwoPhases
+    ? '.plot V(ac_in,ac_n) I(L_PFC1) I(L_PFC2)'
+    : '.plot V(ac_in,ac_n) I(L_PFC1)';
   const dcTankPlot =
     dcdcState.txType === 'current-doubler'
-      ? '.plot V(sw_a,sw_b) I(L_LK) I(L_OUT1) I(L_OUT2)'
+      ? '.plot V(sw_a,sw_b) I(L_LK) I(L_OUT1)'
       : dcIsTwoPhase
         ? '.plot V(sw_a,sw_b) I(L_LK) I(L_OUT) I(L_OUT_2)'
         : '.plot V(sw_a,sw_b) I(L_LK) I(L_OUT)';
 
   return [
     directiveText(x, yStart, '.plot V(v_dc) V(v_out) I(R_LOAD)', 1),
-    directiveText(x, yStart - 300, '.plot V(ac_in,ac_n) I(L_DM)', 1),
-    directiveText(x, yStart - 600, pfcPlot, 1),
-    directiveText(x, yStart - 900, dcTankPlot, 1),
+    directiveText(x, yStart - 300, pfcPlot, 1),
+    directiveText(x, yStart - 600, dcTankPlot, 1),
   ];
 }
 

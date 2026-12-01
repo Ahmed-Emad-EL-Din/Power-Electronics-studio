@@ -2346,7 +2346,7 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
   // Si SR vs SiC SR drive voltage & non-overlapping D_CLMP2/B_DCMD/B_G3/B_G4 coordinates
   const psfb0Qsp = generateDcDcQspiceBundle(DCDC_PRESETS[0].state, psfb400Res);
   assert.ok(psfb0Qsp.qschContent.includes('V=10*0.5*(1+tanh(120*('), 'Si SR IPP110N20N3 uses 10V gate drive');
-  assert.ok(psfb0Qsp.qschContent.includes('«component (1700,400)'), 'D_CLMP2 placed on 100-unit snap grid at x=1700 clear of R_ISNS/sw_b');
+  assert.ok(psfb0Qsp.qschContent.includes('«component (1800,400)'), 'D_CLMP2 placed on 100/200-unit snap grid at x=1800 clear of R_ISNS/sw_b');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-2800)'), 'B_DCMD placed at x=-10600');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-3400,-2800)'), 'B_G3 placed at x=-3400 clear of B_DCMD');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-4200)'), 'B_G4 placed at x=-10600');
@@ -2688,10 +2688,10 @@ test('QSPICE schematic layout audit passes with 0 overlaps/collisions/unnamed ne
   assert.deepEqual(findQspiceOffGridSnapItems(syncRcdQsch.qschContent), []);
 });
 
-test('QSPICE schematics strictly align to 100-unit snap grid and embed ready-to-play .plot directives', () => {
-  const assertPlotDirectivesValid = (label: string, qschText: string) => {
+test('QSPICE schematics strictly align to 100-unit snap grid and embed concise V+I .plot directives in .qsch and .cir', () => {
+  const assertPlotDirectivesValid = (label: string, qschText: string, cirText?: string) => {
     const plotLines = qschText.split(/\r?\n/).filter((l) => l.includes('.plot '));
-    assert.ok(plotLines.length >= 4, `Expected >=4 .plot directives in ${label}, got ${plotLines.length}`);
+    assert.equal(plotLines.length, 3, `Expected 3 concise .plot directives in ${label}, got ${plotLines.length}`);
     const comps = extractQspiceComponents(qschText);
     const compRefs = new Set(comps.map((c) => c.ref));
     const nets = new Set<string>();
@@ -2703,6 +2703,8 @@ test('QSPICE schematics strictly align to 100-unit snap grid and embed ready-to-
       if (nm) nets.add(nm[1]);
     }
     for (const pl of plotLines) {
+      assert.ok(/V\([a-zA-Z0-9_,]+\)/.test(pl), `Plot window must include a voltage trace in ${label}: ${pl.trim()}`);
+      assert.ok(/I\([a-zA-Z0-9_]+\)/.test(pl), `Plot window must include a current trace in ${label}: ${pl.trim()}`);
       for (const vm of pl.matchAll(/V\(([a-zA-Z0-9_,]+)\)/g)) {
         for (const net of vm[1].split(',')) {
           assert.ok(nets.has(net), `Plot net V(${net}) missing in ${label}: ${pl.trim()}`);
@@ -2712,13 +2714,36 @@ test('QSPICE schematics strictly align to 100-unit snap grid and embed ready-to-
         assert.ok(compRefs.has(im[1]), `Plot current I(${im[1]}) missing in ${label}: ${pl.trim()}`);
       }
     }
+    // Clamp diodes must be strictly on 200-unit (and 100-unit) grid so QSPICE dragging always snaps cleanly
+    for (const c of comps) {
+      if (c.ref.startsWith('D_CLMP') || c.ref.startsWith('D_RCD')) {
+        assert.equal(c.x % 200, 0, `${c.ref} x=${c.x} must sit on 200-unit grid in ${label}`);
+        assert.equal(c.y % 200, 0, `${c.ref} y=${c.y} must sit on 200-unit grid in ${label}`);
+      }
+    }
+    if (cirText) {
+      const cirPlots = cirText.split(/\r?\n/).filter((l) => l.startsWith('.plot '));
+      assert.equal(cirPlots.length, 3, `Expected 3 concise .plot lines in ${label} .cir, got ${cirPlots.length}`);
+      for (const pl of cirPlots) {
+        assert.ok(/V\([a-zA-Z0-9_,]+\)/.test(pl), `.cir plot must include voltage in ${label}: ${pl}`);
+        assert.ok(/I\([a-zA-Z0-9_]+\)/.test(pl), `.cir plot must include current in ${label}: ${pl}`);
+        for (const vm of pl.matchAll(/V\(([a-zA-Z0-9_,]+)\)/g)) {
+          for (const net of vm[1].split(',')) {
+            assert.ok(cirText.includes(net), `.cir plot net ${net} missing in ${label}`);
+          }
+        }
+        for (const im of pl.matchAll(/I\(([a-zA-Z0-9_]+)\)/g)) {
+          assert.ok(cirText.includes(im[1]), `.cir plot current I(${im[1]}) missing in ${label}`);
+        }
+      }
+    }
   };
 
   for (const preset of DCDC_PRESETS) {
     const b = generateDcDcQspiceBundle(preset.state, solveDcDcDesign(preset.state));
     assert.deepEqual(findQspiceOffGridSnapItems(b.qschContent), [], `Off-grid items in DC-DC ${preset.id}`);
     assert.deepEqual(findQspiceOffGridSnapItems(b.cblockQschContent), [], `Off-grid items in DC-DC _cblock ${preset.id}`);
-    assertPlotDirectivesValid(`DC-DC:${preset.id}`, b.qschContent);
+    assertPlotDirectivesValid(`DC-DC:${preset.id}`, b.qschContent, b.cirContent);
     assertPlotDirectivesValid(`DC-DC_CB:${preset.id}`, b.cblockQschContent);
   }
 
@@ -2729,14 +2754,14 @@ test('QSPICE schematics strictly align to 100-unit snap grid and embed ready-to-
   ]) {
     const b = generateDcDcQspiceBundle(variant, solveDcDcDesign(variant));
     assert.deepEqual(findQspiceOffGridSnapItems(b.qschContent), [], `Off-grid items in variant ${variant.topology}/${variant.clampVariant}`);
-    assertPlotDirectivesValid(`VAR:${variant.topology}`, b.qschContent);
+    assertPlotDirectivesValid(`VAR:${variant.topology}`, b.qschContent, b.cirContent);
   }
 
   for (const preset of ACDC_PRESETS) {
     const b = generateAcDcQspiceBundle(preset.state, solveAcDcDesign(preset.state));
     assert.deepEqual(findQspiceOffGridSnapItems(b.qschContent), [], `Off-grid items in AC-DC ${preset.id}`);
     assert.deepEqual(findQspiceOffGridSnapItems(b.cblockQschContent), [], `Off-grid items in AC-DC _cblock ${preset.id}`);
-    assertPlotDirectivesValid(`AC-DC:${preset.id}`, b.qschContent);
+    assertPlotDirectivesValid(`AC-DC:${preset.id}`, b.qschContent, b.cirContent);
     assertPlotDirectivesValid(`AC-DC_CB:${preset.id}`, b.cblockQschContent);
   }
 
@@ -2747,7 +2772,7 @@ test('QSPICE schematics strictly align to 100-unit snap grid and embed ready-to-
     solveDcDcDesign(DCDC_PRESETS[1].state)
   );
   assert.deepEqual(findQspiceOffGridSnapItems(comb.qschContent), [], 'Off-grid items in Combined .qsch');
-  assertPlotDirectivesValid('COMBINED', comb.qschContent);
+  assertPlotDirectivesValid('COMBINED', comb.qschContent, comb.cirContent);
 });
 
 test('Proactive control-loop diagnostics catch oscillation/Nyquist/boost/Rsense faults & 1-click fixes restore health', () => {
