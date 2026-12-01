@@ -1929,7 +1929,7 @@ function buildDcDcQsch(
     const gCs = 1 / rSenseEff;
     const iOutNom = state.Pout_W / Math.max(1, state.Vout_V);
     const dCmdExpr = isCurrentMode
-      ? `V=limit(D_INIT+${kiInner.toFixed(5)}*((V(comp_node)-D_INIT*4.0)*${gCs.toFixed(3)}+${iOutNom.toFixed(2)}-(V(v_out_l)-V(v_out))*1000.0),0.08,0.92)`
+      ? `V=limit(D_INIT*(VOUT_REF/${state.Vout_V.toFixed(2)})+${kiInner.toFixed(5)}*((V(comp_node)-D_INIT*4.0)*${gCs.toFixed(3)}+${iOutNom.toFixed(2)}*(VOUT_REF/${state.Vout_V.toFixed(2)})-(V(v_out_l)-V(v_out))*1000.0),0.08,0.92)`
       : `V=limit(V(comp_node)*0.25,0.08,0.92)`;
 
     lines.push(
@@ -2038,7 +2038,7 @@ function buildDcDcQsch(
     wire(3800, -1300, 4100, -1300, 'v_out'),
     netLabel(3800, -1300, 'v_out'),
     wire(4500, -1300, 5100, -1300, 'fb_node'),
-    ...qsymR('R_FB_BOT', `${rFbBotK.toFixed(3)}k`, 5100, -1700, 0),
+    ...qsymR('R_FB_BOT', '{R_FB_BOT_VAL}', 5100, -1700, 0),
     wire(5100, -1300, 5100, -1500, 'fb_node'),
     wire(5100, -1900, 5100, -2100, 'GND'),
     netLabel(5100, -2100, 'GND'),
@@ -2150,13 +2150,14 @@ function buildDcDcQsch(
     ? `V(comp_node)={D_INIT*4.0} V(comp_z)={D_INIT*4.0} V(fb_node)=1.25`
     : `V(comp_node)={D_INIT*4.0} V(ea_int)={D_INIT*4.0} V(comp_z)=2.5 V(fb_node)=2.5${res.isTwoZeroComp ? ' V(lead_mid)={VOUT_REF*0.98}' : ''}`;
   const voutLIcStr = res.isLLC ? '' : ' V(v_out_l)={VOUT_REF*0.98}';
+  const rFbBotParam = `R_FB_BOT_VAL={${(rFbTopK * 1000).toFixed(1)}/max(0.1,VOUT_REF/${vrefStr}-1)}`;
   lines.push(
     directiveText(13400, -1100, '.lib voltcraft_models.lib', 1),
     ...clampModels.map((mdl, idx) => directiveText(13400, -800 + idx * 300, mdl, 0.9)),
     directiveText(
       13400,
       -1420,
-      `.param FSW=${fswHz} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} D_INIT=${dInit.toFixed(4)} VGS_DRV=${vgsDrv}`,
+      `.param FSW=${fswHz} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} D_INIT=${dInit.toFixed(4)} VGS_DRV=${vgsDrv} ${rFbBotParam}`,
       1
     ),
     directiveText(
@@ -3678,7 +3679,7 @@ export function generateCombinedSystemQspiceBundle(
       directiveText(
         11800,
         dirTopY - 640,
-        `.param FSW_DC=${fswDcHz} TSW_DC={1/FSW_DC} VOUT_REF=${dcdcState.Vout_V} D_INIT=${dInit.toFixed(4)} TDEAD=${tDead_ns}n THALF={0.5*TSW_DC} TON={THALF-TDEAD} VGS_DRV=${vgsDrv}`,
+        `.param FSW_DC=${fswDcHz} TSW_DC={1/FSW_DC} VOUT_REF=${dcdcState.Vout_V} D_INIT=${dInit.toFixed(4)} TDEAD=${tDead_ns}n THALF={0.5*TSW_DC} TON={THALF-TDEAD} VGS_DRV=${vgsDrv} R_FB_BOT_VAL={${((!dcdcRes.isTwoZeroComp && dcdcRes.type2Architecture === 'ota' ? dcdcRes.R1_ota_kOhm : dcdcRes.R1_kOhm * (!dcdcRes.isLLC && (dcdcState.controlType === '2p2z' || dcdcState.controlType === 'type-iii') ? 0.25 : 1.0)) * 1000).toFixed(1)}/max(0.1,VOUT_REF/${!dcdcRes.isTwoZeroComp && dcdcRes.type2Architecture === 'ota' ? '1.25' : '2.5'}-1)}`,
         1
       ),
       directiveText(

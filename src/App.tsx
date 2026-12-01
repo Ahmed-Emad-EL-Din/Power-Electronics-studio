@@ -1094,7 +1094,9 @@ function AppContent({ acdcState, setAcdcState, dcdcState, setDcdcState }: AppCon
         locks: { ...DEFAULT_CAP_BANK_LOCKS },
       };
       const nextOverrides = { ...existing.overrides, ...p };
-      const nextLocks = fix.capacitorUnlockMatrix
+      const nextLocks = fix.capacitorAutoSolve
+        ? { ...existing.locks }
+        : fix.capacitorUnlockMatrix
         ? {
             ...existing.locks,
             partId: Boolean(p.partId),

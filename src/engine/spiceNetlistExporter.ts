@@ -196,6 +196,11 @@ export function generateDcDcSpiceNetlist(
   const loRser = Math.max(0.0005, passives.Lo_esr_mOhm * 1e-3).toFixed(4);
   const rIsnsOhm = Math.max(0.0005, state.Rsense_mOhm * 1e-3).toFixed(4);
 
+  const isOtaHdr = !res.isTwoZeroComp && res.type2Architecture === 'ota';
+  const isPureVmcHdr = !res.isLLC && (state.controlType === '2p2z' || state.controlType === 'type-iii');
+  const rFbTopOhmHdr = (isOtaHdr ? res.R1_ota_kOhm : res.R1_kOhm * (isPureVmcHdr ? 0.25 : 1.0)) * 1000;
+  const vrefHdr = isOtaHdr ? '1.25' : '2.5';
+
   const header = [
     `* ============================================================================`,
     `* VoltCraft Power Electronics Studio -- SPICE Netlist (${state.topology.toUpperCase()})`,
@@ -206,7 +211,7 @@ export function generateDcDcSpiceNetlist(
     `* Primary FET: ${priModel.manufacturer} ${res.priDevice.id} x${state.nParallelPri} (Vgs=${vgsDrv}V, .SUBCKT ${priModel.subcktName})`,
     `* Secondary: ${secModel.manufacturer} ${res.secDevice.id} x${state.nParallelSec} (.SUBCKT ${secModel.subcktName})`,
     `* ============================================================================`,
-    `.param FSW=${fswHz} TSW={1/FSW} TDEAD=${tDead_ns}n D_INIT=${deff.toFixed(4)} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} VGS_DRV=${vgsDrv}`,
+    `.param FSW=${fswHz} TSW={1/FSW} TDEAD=${tDead_ns}n D_INIT=${deff.toFixed(4)} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} VGS_DRV=${vgsDrv} R_FB_BOT_VAL={${rFbTopOhmHdr.toFixed(1)}/max(0.1,VOUT_REF/${vrefHdr}-1)}`,
     ``,
     `* Input Source & Hybrid Multi-Branch Decoupling Bank (Cin)`,
     `V_IN vin_pos 0 DC {VIN}`,
@@ -267,7 +272,7 @@ export function generateDcDcSpiceNetlist(
       const gCs = 1 / rSenseEff;
       const iOutNom = state.Pout_W / Math.max(1, state.Vout_V);
       const dCmdLine = isCurrentMode
-        ? `B_DCMD d_cmd_dc 0 V=min(max(D_INIT+${kiInner.toFixed(5)}*((V(comp_node)-D_INIT*4.0)*${gCs.toFixed(3)}+${iOutNom.toFixed(2)}-(V(v_out_l)-V(v_out))*1000.0),0.08),0.92)`
+        ? `B_DCMD d_cmd_dc 0 V=min(max(D_INIT*(VOUT_REF/${state.Vout_V.toFixed(2)})+${kiInner.toFixed(5)}*((V(comp_node)-D_INIT*4.0)*${gCs.toFixed(3)}+${iOutNom.toFixed(2)}*(VOUT_REF/${state.Vout_V.toFixed(2)})-(V(v_out_l)-V(v_out))*1000.0),0.08),0.92)`
         : `B_DCMD d_cmd_dc 0 V=min(max(V(comp_node)*0.25,0.08),0.92)`;
       header.push(
         dCmdLine,
@@ -461,7 +466,7 @@ export function generateDcDcSpiceNetlist(
     ...(isOta
       ? [
           `R_FB_TOP v_out fb_node ${res.R1_ota_kOhm.toFixed(2)}k`,
-          `R_FB_BOT fb_node 0 ${res.R4_ota_kOhm.toFixed(2)}k`,
+          `R_FB_BOT fb_node 0 {R_FB_BOT_VAL}`,
           `V_REF ref_node 0 DC 1.25`,
           `B_OTA ea_int 0 V=min(max(V(comp_node)+100e3*${gmS}*(V(ref_node)-V(fb_node)),0.25),3.85)`,
           `R_OTA_G ea_int comp_node 100k`,
@@ -471,7 +476,7 @@ export function generateDcDcSpiceNetlist(
         ]
       : [
           `R_COMP_1 v_out fb_node ${r1ScaledK.toFixed(2)}k`,
-          `R_FB_BOT fb_node 0 ${rFbBotK.toFixed(3)}k`,
+          `R_FB_BOT fb_node 0 {R_FB_BOT_VAL}`,
           `R_COMP_2 fb_node comp_z ${res.R2_kOhm.toFixed(2)}k`,
           `C_COMP_1 comp_z comp_node ${res.C1_e24_nF.toFixed(2)}n`,
           `C_COMP_2 fb_node comp_node ${res.C2_e24_pF.toFixed(0)}p`,

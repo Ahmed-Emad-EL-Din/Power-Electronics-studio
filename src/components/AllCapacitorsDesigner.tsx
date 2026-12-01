@@ -17,6 +17,8 @@ import {
   HybridCapPresetId,
   HybridCapRole,
   PerCapConfig,
+  autoSolveCapacitorBank,
+  autoSolveHybridCapBank,
   buildHybridCapPreset,
   extractCircuitCapacitors,
   generateCapacitorFixOptions,
@@ -42,6 +44,8 @@ import {
   Layers,
   Plus,
   Trash2,
+  Sparkles,
+  Unlock,
 } from 'lucide-react';
 
 interface AllCapacitorsDesignerProps {
@@ -268,6 +272,14 @@ export const AllCapacitorsDesigner: React.FC<AllCapacitorsDesignerProps> = ({
     }
   }, [mode, hybridRole]);
 
+  useEffect(() => {
+    if (requestedItemId === 'dcdc-cin' || requestedItemId === 'dcdc-cout') {
+      if (mode === 'dcdc') setHybridRole(requestedItemId);
+    } else if (requestedItemId === 'acdc-cdc' && mode === 'acdc') {
+      setHybridRole('acdc-cdc');
+    }
+  }, [requestedItemId, jumpNonce, mode]);
+
   const activeHybridConfig: HybridCapBankConfig = useMemo(
     () => getDefaultHybridCapBank(hybridRole, dcdcState, acdcState),
     [hybridRole, dcdcState, acdcState]
@@ -420,6 +432,40 @@ export const AllCapacitorsDesigner: React.FC<AllCapacitorsDesignerProps> = ({
     });
   };
 
+  const handleAutoSolveHybridBank = () => {
+    const targetC =
+      hybridRole === 'acdc-cdc'
+        ? acdcState?.Cdc_uF ?? 2200
+        : hybridRole === 'dcdc-cout'
+        ? Math.max(dcdcState?.Co_uF ?? 440, dcdcRes?.Co_min_for_ripple_uF ?? 0)
+        : dcdcState?.Vin_max_V && dcdcState.Vin_max_V > 500
+        ? 60
+        : 100;
+    const maxEsr =
+      hybridRole === 'dcdc-cout' ? dcdcRes?.ESR_max_for_ripple_mOhm : undefined;
+    const solved = autoSolveHybridCapBank({
+      role: hybridRole,
+      currentCfg: activeHybridConfig,
+      conditions: hybridConditions,
+      targetC_uF: targetC,
+      maxEsr_mOhm: maxEsr,
+    });
+    const lockedCount = activeHybridConfig.branches.filter((b) => b.locked).length;
+    commitHybridConfig(
+      solved.config,
+      `Auto-solved ${solved.solution.summaryLabel} (${formatCapValue(solved.solution.totalCapEff_uF)})${
+        lockedCount > 0 ? ` · Preserved ${lockedCount} locked` : ''
+      }`
+    );
+  };
+
+  const unlockAllHybridBranches = () => {
+    commitHybridConfig(
+      { branches: activeHybridConfig.branches.map((b) => ({ ...b, locked: false })) },
+      'Unlocked all hybrid capacitor branches'
+    );
+  };
+
   const hybridImpedanceChartData = useMemo(() => {
     return hybridSol.impedanceCurve.map((pt) => {
       const row: Record<string, number> = {
@@ -508,16 +554,68 @@ export const AllCapacitorsDesigner: React.FC<AllCapacitorsDesignerProps> = ({
               ))}
             </div>
 
-            {activeHybridConfig.branches.length < 4 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeHybridConfig.branches.some((b) => b.locked) && (
+                <button
+                  type="button"
+                  onClick={unlockAllHybridBranches}
+                  className="px-2.5 py-1 rounded text-xs font-mono border border-amber-500/60 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 inline-flex items-center gap-1 cursor-pointer"
+                  title="Unlock all branches so Auto-Solve can resize every branch"
+                >
+                  <Unlock className="w-3.5 h-3.5" /> Unlock All
+                </button>
+              )}
               <button
                 type="button"
-                onClick={addHybridBranch}
-                className="px-2.5 py-1 rounded text-xs font-mono bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1 cursor-pointer"
+                onClick={handleAutoSolveHybridBank}
+                className="px-2.5 py-1 rounded text-xs font-mono bg-blue-600 hover:bg-blue-500 text-white inline-flex items-center gap-1 cursor-pointer font-semibold"
+                title="Auto-solve suitable capacitance, series count (S), and parallel Qty for all unlocked branches"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Parallel Branch
+                <Sparkles className="w-3.5 h-3.5" /> Auto-Solve Unlocked C &amp; Qty
               </button>
-            )}
+              {activeHybridConfig.branches.length < 4 && (
+                <button
+                  type="button"
+                  onClick={addHybridBranch}
+                  className="px-2.5 py-1 rounded text-xs font-mono bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Parallel Branch
+                </button>
+              )}
+            </div>
           </div>
+
+          {hybridSol.status !== 'ok' && (
+            <div
+              role="alert"
+              className={`rounded-md border p-3 flex flex-wrap items-center justify-between gap-2 ${
+                hybridSol.status === 'critical'
+                  ? 'border-rose-500/70 bg-rose-50 dark:bg-rose-950/25 text-rose-900 dark:text-rose-200'
+                  : 'border-amber-500/70 bg-amber-50 dark:bg-amber-950/25 text-amber-900 dark:text-amber-200'
+              }`}
+            >
+              <div className="flex items-start gap-2 text-xs">
+                {hybridSol.status === 'critical' ? (
+                  <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                )}
+                <div>
+                  <div className="font-semibold">
+                    {hybridSol.status === 'critical' ? 'Hybrid Bank Stress Violation' : 'Hybrid Bank Margin / Anti-Resonance Warning'}
+                  </div>
+                  <div className="text-[11px] opacity-90">{hybridSol.statusReason}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleAutoSolveHybridBank}
+                className="px-2.5 py-1 rounded text-[11px] font-medium bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Sparkles className="w-3 h-3" /> Auto-Fix Unlocked Branches
+              </button>
+            </div>
+          )}
 
           {/* KPI Summary Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 text-xs font-mono">
@@ -584,9 +682,10 @@ export const AllCapacitorsDesigner: React.FC<AllCapacitorsDesignerProps> = ({
             <table className="w-full text-left border-collapse text-xs font-mono">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[11px] font-semibold text-slate-600 dark:text-[#a1a8b8] bg-slate-50 dark:bg-[#0e1015]">
+                  <th className="py-2 px-2.5 whitespace-nowrap">Lock</th>
                   <th className="py-2 px-2.5 whitespace-nowrap">Branch / Technology</th>
                   <th className="py-2 px-2.5 whitespace-nowrap">COTS Part Preset</th>
-                  <th className="py-2 px-2.5 whitespace-nowrap">Qty</th>
+                  <th className="py-2 px-2.5 whitespace-nowrap">S × P (Qty)</th>
                   <th className="py-2 px-2.5 whitespace-nowrap">C_each (µF)</th>
                   <th className="py-2 px-2.5 whitespace-nowrap">ESR (mΩ)</th>
                   <th className="py-2 px-2.5 whitespace-nowrap">ESL (nH)</th>
@@ -599,7 +698,21 @@ export const AllCapacitorsDesigner: React.FC<AllCapacitorsDesignerProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-white/[0.06] bg-white dark:bg-[#14171f]">
                 {hybridSol.branches.map((br, idx) => (
-                  <tr key={br.branch.id} className="hover:bg-slate-50 dark:hover:bg-white/[0.02]">
+                  <tr
+                    key={br.branch.id}
+                    className={`hover:bg-slate-50 dark:hover:bg-white/[0.02] ${
+                      br.branch.locked ? 'bg-amber-50/40 dark:bg-amber-950/15' : ''
+                    }`}
+                  >
+                    <td className="py-2 px-2.5">
+                      <LockToggleButton
+                        compact
+                        locked={Boolean(br.branch.locked)}
+                        recentlyAutoUpdated={!br.branch.locked}
+                        onToggle={() => updateBranchField(idx, 'locked', !br.branch.locked)}
+                        label={`Branch ${idx + 1} (${br.branch.label})`}
+                      />
+                    </td>
                     <td className="py-2 px-2.5 space-y-1">
                       <select
                         value={br.branch.technology}
@@ -622,7 +735,7 @@ export const AllCapacitorsDesigner: React.FC<AllCapacitorsDesignerProps> = ({
                       <select
                         value={READY_COTS_CAPACITORS.find((p) => p.mpn === br.branch.mpn)?.id || ''}
                         onChange={(e) => assignCotsPartToBranch(idx, e.target.value)}
-                        className="w-52 px-2 py-1 rounded bg-white dark:bg-[#0e1015] border border-slate-300 dark:border-white/[0.12] text-[11px] text-slate-900 dark:text-[#eef0f6]"
+                        className="w-48 px-2 py-1 rounded bg-white dark:bg-[#0e1015] border border-slate-300 dark:border-white/[0.12] text-[11px] text-slate-900 dark:text-[#eef0f6]"
                       >
                         <option value="">Custom / Manual</option>
                         {READY_COTS_CAPACITORS.map((p) => (
@@ -633,14 +746,32 @@ export const AllCapacitorsDesigner: React.FC<AllCapacitorsDesignerProps> = ({
                       </select>
                     </td>
                     <td className="py-2 px-2.5">
-                      <input
-                        type="number"
-                        min={1}
-                        max={24}
-                        value={br.branch.qty}
-                        onChange={(e) => updateBranchField(idx, 'qty', Math.max(1, Number(e.target.value) || 1))}
-                        className="w-12 px-1.5 py-1 rounded bg-white dark:bg-[#0e1015] border border-slate-300 dark:border-white/[0.12] text-slate-900 dark:text-[#eef0f6] tabular-nums font-bold"
-                      />
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="number"
+                          min={1}
+                          max={4}
+                          title="Series units (S)"
+                          aria-label="Series count"
+                          value={br.branch.seriesCount ?? 1}
+                          onChange={(e) =>
+                            updateBranchField(idx, 'seriesCount', Math.max(1, Math.min(4, Number(e.target.value) || 1)))
+                          }
+                          className="w-10 px-1 py-1 rounded bg-white dark:bg-[#0e1015] border border-slate-300 dark:border-white/[0.12] text-slate-900 dark:text-[#eef0f6] tabular-nums"
+                        />
+                        <span className="text-[10px] text-slate-400">S×</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={24}
+                          title="Parallel units (P)"
+                          aria-label="Parallel count"
+                          value={br.branch.qty}
+                          onChange={(e) => updateBranchField(idx, 'qty', Math.max(1, Number(e.target.value) || 1))}
+                          className="w-11 px-1 py-1 rounded bg-white dark:bg-[#0e1015] border border-slate-300 dark:border-white/[0.12] text-slate-900 dark:text-[#eef0f6] tabular-nums font-bold"
+                        />
+                        <span className="text-[10px] text-slate-400">P</span>
+                      </div>
                     </td>
                     <td className="py-2 px-2.5">
                       <input
@@ -1018,23 +1149,47 @@ export const AllCapacitorsDesigner: React.FC<AllCapacitorsDesignerProps> = ({
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
             {/* Controls Card */}
             <div className="xl:col-span-5 bg-white dark:bg-[#14171f] border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
                 <div className="text-xs font-mono font-bold uppercase text-blue-600 dark:text-blue-400">
                   Bank Synthesis Controls (Lock / Auto)
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateActiveCfg((p) => ({
-                      ...p,
-                      locks: { ...DEFAULT_CAP_LOCKS },
-                      overrides: {},
-                    }))
-                  }
-                  className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                >
-                  Auto-Solve Optimal Matrix
-                </button>
+                <div className="flex items-center gap-2">
+                  {(activeCfg.locks.targetC_uF ||
+                    activeCfg.locks.partId ||
+                    activeCfg.locks.seriesCount ||
+                    activeCfg.locks.parallelCount) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateActiveCfg((p) => ({
+                          ...p,
+                          locks: { ...DEFAULT_CAP_LOCKS },
+                          overrides: {},
+                        }))
+                      }
+                      className="text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                    >
+                      Unlock All
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const solved = autoSolveCapacitorBank(activeReq, activeCfg.overrides, activeCfg.locks);
+                      updateActiveCfg((p) => ({
+                        ...p,
+                        overrides: solved.nextOverrides,
+                      }));
+                      setSyncedNotice(
+                        `Auto-solved unlocked matrix: ${solved.sol.seriesCount}S×${solved.sol.parallelCount}P ${solved.sol.unitPart.mpn}`
+                      );
+                      setTimeout(() => setSyncedNotice(null), 2600);
+                    }}
+                    className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <Sparkles className="w-3 h-3" /> Auto-Solve Unlocked Matrix
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -1152,6 +1307,12 @@ export const AllCapacitorsDesigner: React.FC<AllCapacitorsDesignerProps> = ({
                   <span>{sol.seriesCount}S × {sol.parallelCount}P = {sol.totalUnits}× Units (${sol.totalCost_USD.toFixed(2)})</span>
                 </div>
                 <div className="text-[11px] mt-0.5">{sol.statusReason}</div>
+                <div className="text-[10px] font-mono opacity-85 mt-1">
+                  Sizing: P_cap={sol.P_cap ?? sol.parallelCount} · P_rms={sol.P_rms ?? sol.parallelCount} · P_esr={sol.P_esr ?? 1} · P_therm={sol.P_therm ?? 1} (Gov: {sol.governingConstraint ?? 'capacitance'})
+                </div>
+                {activeReq.cSizingNote && (
+                  <div className="text-[10px] font-mono opacity-80 mt-0.5">{activeReq.cSizingNote}</div>
+                )}
               </div>
 
               {/* Bank Computed Specs */}

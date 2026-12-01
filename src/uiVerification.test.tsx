@@ -317,7 +317,12 @@ describe('Power Electronics Studio — Automated UI, Button, Theme & Code-Splitt
     assert.ok(!bodyText.includes('ΜF') && !bodyText.includes('KHZ'), 'SI unit casing must not uppercase µF/kHz');
     assert.ok(bodyText.includes('µF') && bodyText.includes('kHz'), 'expected lowercase SI units µF and kHz');
 
-    // Click "+ Add Parallel Branch" inside AllCapacitorsDesigner
+    // Click "+ Add Parallel Branch" inside AllCapacitorsDesigner & verify Auto-Solve + Lock controls
+    const autoSolveHybBtn = findButtonByText(host, 'Auto-Solve Unlocked C & Qty');
+    assert.ok(autoSolveHybBtn, 'expected Auto-Solve Unlocked C & Qty button in AllCapacitorsDesigner');
+    const autoSolveMatBtn = findButtonByText(host, 'Auto-Solve Unlocked Matrix');
+    assert.ok(autoSolveMatBtn, 'expected Auto-Solve Unlocked Matrix button in AllCapacitorsDesigner');
+
     const addBranchBtn = findButtonByText(host, 'Add Parallel Branch');
     assert.ok(addBranchBtn, 'expected Add Parallel Branch button in AllCapacitorsDesigner');
     const branchRowsBefore = host.querySelectorAll('tbody tr').length;
@@ -327,6 +332,31 @@ describe('Power Electronics Studio — Automated UI, Button, Theme & Code-Splitt
     await flushAsync(30);
     const branchRowsAfter = host.querySelectorAll('tbody tr').length;
     assert.ok(branchRowsAfter >= branchRowsBefore + 1, 'Add Branch should insert a capacitor branch row');
+    await act(async () => {
+      autoSolveHybBtn.click();
+    });
+    await flushAsync(30);
+
+    // Navigate to Passives & EMI -> EMI Filter & verify Auto-Solve EMI Caps + Lock buttons
+    const emiTabBtn = findButtonByText(host, 'EMI Filter');
+    assert.ok(emiTabBtn, 'expected EMI Filter sub-tab');
+    await act(async () => {
+      emiTabBtn.click();
+    });
+    await flushAsync(150);
+    assert.equal(host.querySelector('[role="alert"]'), null, 'EMI Filter lazy load must not trip ErrorBoundary');
+    const autoEmiBtn = findButtonByText(host, 'Auto-Solve EMI Caps (Unlocked)');
+    assert.ok(autoEmiBtn, 'expected Auto-Solve EMI Caps (Unlocked) button in EmiFilterDesignAssistant');
+    await act(async () => {
+      autoEmiBtn.click();
+    });
+    await flushAsync(30);
+
+    // Return to Capacitors -> Output & Bus Ripple Stress Lab
+    await act(async () => {
+      capTabBtn.click();
+    });
+    await flushAsync(80);
 
     // Switch to CapacitorBankAnalyzer ("Output & Bus Ripple Stress Lab") and exercise chart tabs
     const stressLabBtn = findButtonByText(host, 'Output & Bus Ripple Stress Lab');

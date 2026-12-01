@@ -25,6 +25,8 @@ import {
 } from './autoOptimizer';
 import { evaluateDesignAlerts } from './designAlerts';
 import {
+  autoSolveCapacitorBank,
+  autoSolveHybridCapBank,
   buildHybridCapPreset,
   expandHybridCapBankForSpice,
   extractCircuitCapacitors,
@@ -2612,6 +2614,7 @@ test('Closed-loop PSFB current-mode (PCMC/ACMC) vs VMC (Type-III/2P2Z) compensat
     assert.ok(txt.includes('B_EA') && txt.includes('R_EA_P') && txt.includes('R_EA_OUT'), `${label} PCMC uses buffered Op-Amp EA`);
     assert.ok(txt.includes('R_COMP_2') && txt.includes('C_COMP_1') && txt.includes('C_COMP_2'), `${label} PCMC includes Type-II passive feedback`);
     assert.ok(txt.includes('(V(v_out_l)-V(v_out))*1000.0'), `${label} PCMC B_DCMD senses output inductor current via node voltage difference`);
+    assert.ok(txt.includes('R_FB_BOT_VAL=') && txt.includes('{R_FB_BOT_VAL}'), `${label} parameterizes R_FB_BOT on VOUT_REF`);
     assert.ok(!txt.includes('B_ERR'), `${label} must not emit legacy shorted B_ERR`);
   }
   assert.ok(!pcmcCir.includes('limit('), 'SPICE .cir uses portable min(max(...)) instead of limit(...)');
@@ -2758,3 +2761,120 @@ test('Proactive control-loop diagnostics catch oscillation/Nyquist/boost/Rsense 
   const fixedCsRes = solveDcDcDesign(fixedCsState);
   assert.equal(fixedCsRes.ctrl_design_health, 'optimal');
 });
+
+test('Passive & EMI capacitor auto-solve, lock preservation, series scaling, and design alerts work across DC-DC & AC-DC', () => {
+  const dcState = DCDC_PRESETS[0].state;
+  const dcRes = solveDcDcDesign(dcState);
+  const acState = ACDC_PRESETS[0].state;
+  const acRes = solveAcDcDesign(acState);
+
+  // 1. All default DCDC and ACDC hybrid banks must start healthy (status === 'ok')
+  for (const p of DCDC_PRESETS) {
+    const r = solveDcDcDesign(p.state);
+    const cout = solveHybridCapBank(getDefaultHybridCapBank('dcdc-cout', p.state), {
+      fsw_kHz: r.fRipple_out_kHz,
+      I_hf_rms_A: r.ICo_rms_A,
+      V_op_pk_V: p.state.Vout_V * 1.05,
+      Tamb_C: p.state.Tamb_C,
+    });
+    const cin = solveHybridCapBank(getDefaultHybridCapBank('dcdc-cin', p.state), {
+      fsw_kHz: p.state.fsw_kHz * 2,
+      I_hf_rms_A: (p.state.Pout_W / Math.max(24, p.state.Vin_min_V)) * 0.55,
+      V_op_pk_V: p.state.Vin_max_V,
+      Tamb_C: p.state.Tamb_C,
+    });
+    assert.equal(cout.status, 'ok', `Expected default Cout ok for ${p.id}, got ${cout.statusReason}`);
+    assert.equal(cin.status, 'ok', `Expected default Cin ok for ${p.id}, got ${cin.statusReason}`);
+  }
+  for (const p of ACDC_PRESETS) {
+    const r = solveAcDcDesign(p.state);
+    const cdc = solveHybridCapBank(getDefaultHybridCapBank('acdc-cdc', undefined, p.state), {
+      fsw_kHz: r.f_emi_fundamental_kHz,
+      f_lf_Hz: p.state.f_line_Hz * 2,
+      I_hf_rms_A: r.ICdc_hf_rms_A,
+      I_lf_rms_A: r.ICdc_lf_rms_A,
+      V_op_pk_V: p.state.Vdc_bus_V * 1.04,
+      Tamb_C: p.state.capAmbient_C ?? 45,
+    });
+    assert.equal(cdc.status, 'ok', `Expected default Cdc ok for ${p.id}, got ${cdc.statusReason}`);
+  }
+
+  // 2. Matrix bank solver exposes P_cap/P_rms/P_esr/P_therm & lock-preserving autoSolveCapacitorBank
+  const dcdcCaps = extractCircuitCapacitors('dcdc', dcState, dcRes, acState, acRes);
+  const coutReq = dcdcCaps.find((c) => c.id === 'dcdc-out-cap')!;
+  assert.ok(coutReq && coutReq.recommendedC_uF && coutReq.recommendedC_uF >= 10);
+  const lockedSol = solveCapacitorBank(
+    coutReq,
+    { partId: 'nichicon-pcx1j221', parallelCount: 1, targetC_uF: 440 },
+    { targetC_uF: true, partId: true, seriesCount: false, parallelCount: true }
+  );
+  assert.equal(lockedSol.status, 'critical', 'Under-sized 1P bank should fail stress check');
+  assert.ok(lockedSol.P_cap !== undefined && lockedSol.P_rms !== undefined && lockedSol.P_therm !== undefined);
+
+  // Auto-solve while locking partId & targetC_uF should keep both locked and raise P to pass
+  const autoUnlockedP = autoSolveCapacitorBank(
+    coutReq,
+    { partId: 'nichicon-pcx1j221', targetC_uF: 440 },
+    { targetC_uF: true, partId: true, seriesCount: false, parallelCount: false }
+  );
+  assert.equal(autoUnlockedP.nextOverrides.partId, 'nichicon-pcx1j221');
+  assert.equal(autoUnlockedP.nextOverrides.targetC_uF, 440);
+  assert.ok(autoUnlockedP.sol.parallelCount >= 2 && autoUnlockedP.sol.status === 'ok');
+
+  // 3. Hybrid bank lock-aware auto-solve & design alerts integration
+  const badCoutState: DcDcDesignState = {
+    ...dcState,
+    coutBank: {
+      branches: [
+        {
+          id: 'b-elec',
+          label: 'Undersized Elec',
+          technology: 'electrolytic',
+          qty: 1,
+          seriesCount: 1,
+          locked: false,
+          capEach_uF: 100,
+          esrEach_mOhm: 90,
+          eslEach_nH: 14,
+          vRated_V: 50,
+          iRmsEach_A: 1.5,
+        },
+        {
+          id: 'b-locked-mlcc',
+          label: 'Locked X7S MLCC',
+          technology: 'mlcc',
+          qty: 3,
+          seriesCount: 1,
+          locked: true,
+          capEach_uF: 10,
+          esrEach_mOhm: 2.2,
+          eslEach_nH: 0.9,
+          vRated_V: 100,
+          iRmsEach_A: 6.0,
+        },
+      ],
+    },
+  };
+  const badAlerts = evaluateDesignAlerts({
+    dcdcState: badCoutState,
+    dcdcRes: solveDcDcDesign(badCoutState),
+    acdcState: acState,
+    acdcRes: acRes,
+  });
+  const hybAlert = badAlerts.all.find((a) => a.id === 'dcdc-hybrid-cout-alert');
+  assert.ok(hybAlert && hybAlert.severity === 'danger', 'Expected dcdc-hybrid-cout-alert danger');
+  assert.ok(hybAlert.fixes && hybAlert.fixes.length === 1 && hybAlert.fixes[0].dcdcPatch?.coutBank);
+
+  const solvedBank = hybAlert.fixes[0].dcdcPatch.coutBank!;
+  const lockedBranchAfter = solvedBank.branches.find((b) => b.id === 'b-locked-mlcc')!;
+  assert.equal(lockedBranchAfter.qty, 3, 'Locked branch qty must be preserved verbatim');
+  assert.equal(lockedBranchAfter.capEach_uF, 10, 'Locked branch C_each must be preserved verbatim');
+  const healedCout = solveHybridCapBank(solvedBank, {
+    fsw_kHz: dcRes.fRipple_out_kHz,
+    I_hf_rms_A: dcRes.ICo_rms_A,
+    V_op_pk_V: badCoutState.Vout_V * 1.05,
+    Tamb_C: badCoutState.Tamb_C,
+  });
+  assert.equal(healedCout.status, 'ok', `Expected healed hybrid bank ok, got ${healedCout.statusReason}`);
+});
+

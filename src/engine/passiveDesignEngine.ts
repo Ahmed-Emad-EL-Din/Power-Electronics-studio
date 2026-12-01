@@ -1289,6 +1289,10 @@ export interface CircuitCapacitorRequirement {
   f_sw_kHz: number;
   Tamb_C: number;
   recommendedDielectrics: ReadyCotsCapacitorSpec['dielectric'][];
+  recommendedC_uF?: number;
+  minRequiredC_uF?: number;
+  maxEsr_mOhm?: number;
+  cSizingNote?: string;
   syncTarget?: { domain: 'dcdc' | 'acdc'; cKey: string; esrKey?: string; scaleFactorToState?: number };
   description: string;
 }
@@ -1356,6 +1360,13 @@ export interface CapacitorBankSolution {
   status: 'ok' | 'warning' | 'critical';
   statusReason: string;
   totalCost_USD: number;
+  P_cap?: number;
+  P_rms?: number;
+  P_esr?: number;
+  P_therm?: number;
+  governingConstraint?: 'capacitance' | 'ripple' | 'esr' | 'thermal' | 'locked';
+  recommendedC_uF?: number;
+  maxEsr_mOhm?: number;
   impedanceCurve: {
     freq_kHz: number;
     Z_mOhm: number;
@@ -1373,12 +1384,22 @@ export function extractCircuitCapacitors(
 ): CircuitCapacitorRequirement[] {
   if (mode === 'acdc') {
     const Tamb = acdcState.capAmbient_C ?? 45;
+    const cdcHoldReq = acdcRes.Cdc_req_holdup_uF ?? acdcState.Cdc_uF * 0.5;
+    const cdcRipReq = acdcRes.Cdc_req_ripple_uF ?? acdcState.Cdc_uF * 0.5;
+    const cdcMinReq_uF = Math.max(
+      47,
+      Math.ceil(Math.max(cdcHoldReq, cdcRipReq) / 20) * 20
+    );
     const bulkBank: CircuitCapacitorRequirement = {
       id: 'acdc-dc-link',
       designator: 'C_DC',
       name: 'HV Bulk DC-Link Hold-Up Bank',
       role: 'dc-link-bulk',
       targetC_uF: acdcState.Cdc_uF,
+      recommendedC_uF: cdcMinReq_uF,
+      minRequiredC_uF: Math.ceil(cdcHoldReq),
+      maxEsr_mOhm: Math.max(20, Number(((acdcState.ESR_Cdc_mOhm ?? 18) * 1.6).toFixed(1))),
+      cSizingNote: `Hold-up: ${cdcHoldReq.toFixed(0)} µF · 2f_line Ripple: ${cdcRipReq.toFixed(0)} µF`,
       V_op_pk_V: acdcState.Vdc_bus_V * 1.04,
       V_min_rated_V: Math.ceil((acdcState.Vdc_bus_V * 1.04) / 0.80),
       I_lf_rms_A: acdcRes.ICdc_lf_rms_A,
@@ -1449,12 +1470,23 @@ export function extractCircuitCapacitors(
 
   // DC-DC Stage Capacitors
   const Tamb = dcdcState.Tamb_C;
+  const rippleTargetPct = dcdcState.Vout_ripple_max_pct ?? 1.0;
+  const coMinRip = dcdcRes.Co_min_for_ripple_uF ?? dcdcState.Co_uF * 0.5;
+  const esrMaxRip = dcdcRes.ESR_max_for_ripple_mOhm;
+  const coutRec_uF = Math.max(
+    10,
+    Math.ceil(Math.max(coMinRip, dcdcState.Co_uF * 0.25) / 10) * 10
+  );
   const outBank: CircuitCapacitorRequirement = {
     id: 'dcdc-out-cap',
     designator: 'C_o',
     name: 'Secondary Output Bulk + Ripple Filter Bank',
     role: 'output-filter',
     targetC_uF: dcdcState.Co_uF,
+    recommendedC_uF: coutRec_uF,
+    minRequiredC_uF: Math.ceil(coMinRip),
+    maxEsr_mOhm: esrMaxRip,
+    cSizingNote: `ΔV_out ≤ ${rippleTargetPct.toFixed(2)}% (${(dcdcState.Vout_V * rippleTargetPct * 0.01).toFixed(2)} Vpp) · Min C=${coMinRip.toFixed(0)} µF${esrMaxRip !== undefined ? ` · Max ESR=${esrMaxRip.toFixed(1)} mΩ` : ''}`,
     V_op_pk_V: dcdcState.Vout_V * 1.05,
     V_min_rated_V: Math.ceil((dcdcState.Vout_V * 1.05) / 0.78),
     I_lf_rms_A: 0,
@@ -1513,13 +1545,20 @@ export function extractCircuitCapacitors(
         description: `Sized ≥${cBlockStd_uF.toFixed(0)} µF so f_res ≤ f_sw/7 (avoids 100+ kHz tank resonance while blocking transformer volt-second asymmetry).`,
       };
 
-  const I_in_rip = (dcdcState.Pout_W / dcdcState.Vin_min_V) * 0.55;
+  const I_in_rip = (dcdcState.Pout_W / Math.max(24, dcdcState.Vin_min_V)) * 0.55;
+  const dInEff = Math.max(0.15, Math.min(0.85, dcdcRes.Deff_nom || 0.5));
+  const fRipIn_Hz = Math.max(10e3, dcdcState.fsw_kHz * 2 * 1e3);
+  const dVinTarget_V = Math.max(2.0, dcdcState.Vin_nom_V * 0.015);
+  const cInCalc_uF = (I_in_rip * Math.sqrt(dInEff * (1 - dInEff)) / (fRipIn_Hz * dVinTarget_V)) * 1e6;
+  const cInBusRec_uF = Math.max(20, Math.min(400, Math.ceil(Math.max(cInCalc_uF * 3.5, dcdcState.Pout_W / (dcdcState.Vin_nom_V * 0.16)) / 10) * 10));
   const inBusBank: CircuitCapacitorRequirement = {
     id: 'dcdc-in-bus',
     designator: 'C_in,bus',
     name: 'Primary Input DC-Bus Decoupling Bank',
     role: 'hf-decoupling',
-    targetC_uF: dcdcState.Vin_max_V > 500 ? 60 : 80,
+    targetC_uF: cInBusRec_uF,
+    recommendedC_uF: cInBusRec_uF,
+    cSizingNote: `Bus ΔV ≤ 1.5% (${dVinTarget_V.toFixed(1)} Vpp) + di/dt holdup @ ${(fRipIn_Hz / 1e3).toFixed(0)} kHz`,
     V_op_pk_V: dcdcState.Vin_max_V,
     V_min_rated_V: Math.ceil(dcdcState.Vin_max_V * 1.2),
     I_lf_rms_A: 0,
@@ -1590,19 +1629,25 @@ export function solveCapacitorBank(
     const preferred = READY_COTS_CAPACITORS.filter((c) => req.recommendedDielectrics.includes(c.dielectric));
     const pool = preferred.length > 0 ? preferred : READY_COTS_CAPACITORS;
     const bulkPool =
-      req.role === 'output-filter' && targetC >= 30
+      req.role === 'dc-link-bulk' && targetC >= 200
+        ? pool.filter((c) => c.dielectric === 'hv-elec' || c.C_uF >= 100)
+        : req.role === 'hf-decoupling' && targetC >= 5
+        ? pool.filter((c) => c.dielectric === 'mkp-dc-link' || c.C_uF >= 5)
+        : req.role === 'output-filter' && targetC >= 30
         ? pool.filter((c) => c.dielectric !== 'mlcc-x7r')
         : pool;
     const searchPool = bulkPool.length > 0 ? bulkPool : pool;
-    // Pick best voltage & capacitance match (preferring full V_min_rated_V headroom over 0.9x)
+    // Pick best voltage & capacitance match (preferring 1S fit first, then highest capacitance/voltage match for S>=2)
     unitPart =
       searchPool.find((c) => getEffectiveUnitVoltageRating(req, c) >= req.V_min_rated_V && c.C_uF <= targetC * 1.5) ||
       searchPool.find((c) => getEffectiveUnitVoltageRating(req, c) >= req.V_min_rated_V * 0.9 && c.C_uF <= targetC * 1.5) ||
       searchPool.find((c) => getEffectiveUnitVoltageRating(req, c) >= req.V_min_rated_V) ||
       searchPool.find((c) => getEffectiveUnitVoltageRating(req, c) >= req.V_min_rated_V * 0.9) ||
-      [...searchPool].sort(
-        (a, b) => getEffectiveUnitVoltageRating(req, b) - getEffectiveUnitVoltageRating(req, a)
-      )[0];
+      [...searchPool].sort((a, b) => {
+        const vDiff = getEffectiveUnitVoltageRating(req, b) - getEffectiveUnitVoltageRating(req, a);
+        if (vDiff !== 0) return vDiff;
+        return b.C_uF - a.C_uF;
+      })[0];
   }
 
   const unitVRatedEff = getEffectiveUnitVoltageRating(req, unitPart);
@@ -1619,14 +1664,42 @@ export function solveCapacitorBank(
   const effUnitC_uF = unitPart.C_uF * biasFactor;
   const mlccBiasDerate_pct = Number(((1 - biasFactor) * 100).toFixed(1));
 
-  // Parallel count for capacitance AND ripple current AND thermal limits
+  // Parallel count for capacitance, RMS ripple current, ESR target, and thermal L10 lifetime
+  const P_cap = Math.max(1, Math.ceil((targetC * S) / Math.max(1e-5, effUnitC_uF)));
+  const P_rms = Math.max(1, Math.ceil(req.I_total_rms_A / Math.max(0.2, unitPart.I_rms_A * 0.85)));
+  const P_esr =
+    req.maxEsr_mOhm && req.maxEsr_mOhm > 0.2
+      ? Math.max(1, Math.min(24, Math.ceil((unitPart.ESR_mOhm * S) / req.maxEsr_mOhm)))
+      : 1;
+  let P_therm = 1;
+  for (let pTest = 1; pTest <= 24; pTest++) {
+    const esrTest = (unitPart.ESR_mOhm * S) / pTest;
+    const pLossPerCap = (req.I_total_rms_A * req.I_total_rms_A * (esrTest * 1e-3)) / (S * pTest);
+    const tHotTest = Tamb + pLossPerCap * unitPart.Rth_ca_CW;
+    const l10Test = Math.min(500000, unitPart.L0_hrs * Math.pow(2, (unitPart.Tmax_C - tHotTest) / 10));
+    if (tHotTest <= unitPart.Tmax_C - 8 && l10Test >= 25000) {
+      P_therm = pTest;
+      break;
+    }
+    P_therm = pTest;
+  }
+
   let P = 1;
+  let governingConstraint: CapacitorBankSolution['governingConstraint'] = 'capacitance';
   if (locks.parallelCount && overrides.parallelCount !== undefined) {
     P = Math.max(1, Math.min(32, overrides.parallelCount));
+    governingConstraint = 'locked';
   } else {
-    const P_cap = Math.max(1, Math.ceil((targetC * S) / Math.max(1e-5, effUnitC_uF)));
-    const P_rms = Math.max(1, Math.ceil(req.I_total_rms_A / Math.max(0.2, unitPart.I_rms_A * 0.85)));
-    P = Math.min(32, Math.max(P_cap, P_rms));
+    P = Math.min(32, Math.max(P_cap, P_rms, P_esr, P_therm));
+    if (P === P_therm && P_therm > Math.max(P_cap, P_rms, P_esr)) {
+      governingConstraint = 'thermal';
+    } else if (P === P_esr && P_esr > Math.max(P_cap, P_rms)) {
+      governingConstraint = 'esr';
+    } else if (P === P_rms && P_rms > P_cap) {
+      governingConstraint = 'ripple';
+    } else {
+      governingConstraint = 'capacitance';
+    }
   }
 
   const bank_C_nominal_uF = (unitPart.C_uF * P) / S;
@@ -1654,19 +1727,41 @@ export function solveCapacitorBank(
   );
   const L10_life_years = L10_life_hrs / 8760;
 
+  const minCapGoal_uF = req.minRequiredC_uF ? Math.max(targetC, req.minRequiredC_uF) : targetC;
+  const capShortfallRatio = bank_C_uF / Math.max(1e-5, minCapGoal_uF);
+  const esrOverLimit = Boolean(req.maxEsr_mOhm && bank_ESR_mOhm > req.maxEsr_mOhm * 1.15);
+
   let status: 'ok' | 'warning' | 'critical' = 'ok';
   let statusReason = 'Voltage derating <= 80%, RMS ripple within spec, and thermal life nominal.';
   const isAcSafetyCap = unitPart.dielectric === 'x2-film' || unitPart.dielectric === 'y-safety';
-  const voltageWarnPct = isAcSafetyCap ? 92 : 82;
-  if (voltageDerating_pct > 95 || rippleUtilization_pct > 105 || T_hotspot_C > unitPart.Tmax_C) {
+  const voltageWarnPct = isAcSafetyCap ? 92 : unitPart.dielectric === 'hv-elec' ? 86 : 82;
+  if (
+    voltageDerating_pct > 95 ||
+    rippleUtilization_pct > 105 ||
+    T_hotspot_C > unitPart.Tmax_C ||
+    capShortfallRatio < 0.65
+  ) {
     status = 'critical';
     statusReason =
       voltageDerating_pct > 95
         ? `Peak voltage (${req.V_op_pk_V.toFixed(0)}V) exceeds safe rating (${bank_V_rated_V}V). Add series units or choose higher V_rated.`
+        : capShortfallRatio < 0.65
+        ? `Effective bank C (${bank_C_uF.toFixed(1)} µF) is well below required ${minCapGoal_uF.toFixed(1)} µF. Increase P or unlock Target C.`
         : `Ripple current or hotspot (${T_hotspot_C.toFixed(1)}°C > ${unitPart.Tmax_C}°C) exceeded. Increase parallel count P.`;
-  } else if (voltageDerating_pct > voltageWarnPct || rippleUtilization_pct > 85 || L10_life_hrs < 25000) {
+  } else if (
+    voltageDerating_pct > voltageWarnPct ||
+    rippleUtilization_pct > 85 ||
+    L10_life_hrs < 25000 ||
+    capShortfallRatio < 0.9 ||
+    esrOverLimit
+  ) {
     status = 'warning';
-    statusReason = `Tight derating (${voltageDerating_pct.toFixed(0)}% V_rated, ${rippleUtilization_pct.toFixed(0)}% I_rms, ${(L10_life_hrs / 1000).toFixed(1)}k hrs).`;
+    statusReason =
+      capShortfallRatio < 0.9
+        ? `Effective C (${bank_C_uF.toFixed(1)} µF) below recommended ${minCapGoal_uF.toFixed(1)} µF (${(capShortfallRatio * 100).toFixed(0)}%). Increase P or auto-solve.`
+        : esrOverLimit
+        ? `Bank ESR (${bank_ESR_mOhm.toFixed(1)} mΩ) exceeds ripple limit (${req.maxEsr_mOhm?.toFixed(1)} mΩ). Add parallel units.`
+        : `Tight derating (${voltageDerating_pct.toFixed(0)}% V_rated, ${rippleUtilization_pct.toFixed(0)}% I_rms, ${(L10_life_hrs / 1000).toFixed(1)}k hrs).`;
   } else if (isClass2Mlcc && (mlccBiasDerate_pct > 20 || (req.role === 'output-filter' && bank_ESR_mOhm < 0.8))) {
     status = 'warning';
     statusReason = `X7R/X7S MLCC loses ~${mlccBiasDerate_pct.toFixed(0)}% C under ${req.V_op_pk_V.toFixed(0)}V DC bias & yields ESR=${bank_ESR_mOhm.toFixed(2)} mΩ (undamped LC); prefer Conductive Polymer Bulk.`;
@@ -1715,7 +1810,87 @@ export function solveCapacitorBank(
     status,
     statusReason,
     totalCost_USD: unitPart.unitPrice_USD * S * P,
+    P_cap,
+    P_rms,
+    P_esr,
+    P_therm,
+    governingConstraint,
+    recommendedC_uF: req.recommendedC_uF,
+    maxEsr_mOhm: req.maxEsr_mOhm,
     impedanceCurve,
+  };
+}
+
+/**
+ * Lock-aware Auto-Solver for any single circuit capacitor bank:
+ * preserves every field with lock === true, and solves optimal values for unlocked
+ * targetC_uF, partId, seriesCount (S), and parallelCount (P).
+ */
+export function autoSolveCapacitorBank(
+  req: CircuitCapacitorRequirement,
+  currentOverrides: CustomCapBankOverrides,
+  locks: CustomCapBankLocks
+): {
+  nextOverrides: CustomCapBankOverrides;
+  nextLocks: CustomCapBankLocks;
+  sol: CapacitorBankSolution;
+} {
+  const nextOverrides: CustomCapBankOverrides = {
+    ...(currentOverrides.Tamb_C !== undefined ? { Tamb_C: currentOverrides.Tamb_C } : {}),
+  };
+
+  if (locks.targetC_uF && currentOverrides.targetC_uF !== undefined) {
+    nextOverrides.targetC_uF = currentOverrides.targetC_uF;
+  } else if (req.recommendedC_uF !== undefined) {
+    nextOverrides.targetC_uF = req.recommendedC_uF;
+  }
+
+  if (locks.seriesCount && currentOverrides.seriesCount !== undefined) {
+    nextOverrides.seriesCount = currentOverrides.seriesCount;
+  }
+  if (locks.parallelCount && currentOverrides.parallelCount !== undefined) {
+    nextOverrides.parallelCount = currentOverrides.parallelCount;
+  }
+
+  if (locks.partId && currentOverrides.partId) {
+    nextOverrides.partId = currentOverrides.partId;
+  } else {
+    // Evaluate all matching COTS capacitors respecting locked targetC/S/P
+    const evalReq: CircuitCapacitorRequirement =
+      nextOverrides.targetC_uF !== undefined
+        ? { ...req, targetC_uF: nextOverrides.targetC_uF }
+        : req;
+    const pool = READY_COTS_CAPACITORS.filter(
+      (p) =>
+        req.recommendedDielectrics.includes(p.dielectric) ||
+        getEffectiveUnitVoltageRating(req, p) >= req.V_op_pk_V * 0.9
+    );
+    const bulkFiltered =
+      req.role === 'dc-link-bulk' && evalReq.targetC_uF >= 200
+        ? pool.filter((p) => p.dielectric === 'hv-elec' || p.C_uF >= 100)
+        : req.role === 'hf-decoupling' && evalReq.targetC_uF >= 5
+        ? pool.filter((p) => p.dielectric === 'mkp-dc-link' || p.C_uF >= 5)
+        : req.role === 'output-filter' && evalReq.targetC_uF >= 30
+        ? pool.filter((p) => p.dielectric !== 'mlcc-x7r')
+        : pool;
+    const searchPool = bulkFiltered.length > 0 ? bulkFiltered : pool;
+    const ranked = searchPool
+      .map((p) => solveCapacitorBank(evalReq, { ...nextOverrides, partId: p.id }, locks))
+      .sort((a, b) => {
+        const sRank = { ok: 0, warning: 1, critical: 2 };
+        if (sRank[a.status] !== sRank[b.status]) return sRank[a.status] - sRank[b.status];
+        return a.totalCost_USD - b.totalCost_USD;
+      });
+    if (ranked[0]) {
+      nextOverrides.partId = ranked[0].unitPart.id;
+    }
+  }
+
+  const sol = solveCapacitorBank(req, nextOverrides, locks);
+  return {
+    nextOverrides,
+    nextLocks: { ...locks },
+    sol,
   };
 }
 
@@ -1919,42 +2094,48 @@ export function getDefaultHybridCapBank(
       return dcdcState.cinBank;
     }
     const vinMax = dcdcState?.Vin_max_V ?? 430;
-    const isHV = vinMax > 480;
+    const isHV800 = vinMax > 480;
+    const bulkSeries = isHV800 ? 2 : 1;
+    const bulkVrated = isHV800 ? 550 : vinMax > 380 ? 550 : 450;
+    const bulkQty = Math.max(2, isHV800 ? 4 : 3);
     return {
       branches: [
         {
           id: 'cin-bulk-elec',
-          label: isHV ? 'HV Al-Electrolytic (500V)' : 'HV Al-Electrolytic',
+          label: isHV800 ? 'HV Al-Electrolytic (2S)' : 'HV Al-Electrolytic (550V)',
           technology: 'electrolytic',
-          qty: 2,
-          capEach_uF: isHV ? 150 : 220,
-          esrEach_mOhm: isHV ? 210 : 170,
+          qty: bulkQty,
+          seriesCount: bulkSeries,
+          capEach_uF: isHV800 ? 330 : 220,
+          esrEach_mOhm: isHV800 ? 180 : 170,
           eslEach_nH: 18,
-          vRated_V: isHV ? 500 : 450,
-          iRmsEach_A: isHV ? 2.65 : 3.25,
-          mpn: isHV ? 'EKMH501VSN331MA45T' : 'B43644B5477M000',
+          vRated_V: bulkVrated,
+          iRmsEach_A: 3.25,
+          mpn: isHV800 ? 'EKMH501VSN331MA45T' : 'B43644B5477M000',
         },
         {
           id: 'cin-hf-film',
           label: 'MKP DC-Link Film',
           technology: 'film',
           qty: 2,
-          capEach_uF: isHV ? 15 : 20,
+          seriesCount: 1,
+          capEach_uF: isHV800 ? 15 : 20,
           esrEach_mOhm: 2.8,
           eslEach_nH: 12,
-          vRated_V: isHV ? 900 : 700,
+          vRated_V: isHV800 ? 1100 : 700,
           iRmsEach_A: 18,
-          mpn: isHV ? 'B32776G8306K000' : 'C4AQJBW5200A3LJ',
+          mpn: isHV800 ? 'B32776G8306K000' : 'C4AQJBW5200A3LJ',
         },
         {
           id: 'cin-hf-mlcc',
           label: 'HF MLCC Decoupling',
           technology: 'mlcc',
           qty: 2,
+          seriesCount: isHV800 ? 2 : 1,
           capEach_uF: 0.47,
           esrEach_mOhm: 2.5,
           eslEach_nH: 1.0,
-          vRated_V: isHV ? 1000 : 630,
+          vRated_V: isHV800 ? 630 : 630,
           iRmsEach_A: 5.5,
           mpn: 'GRM55D7U2J223JW31L',
         },
@@ -1969,21 +2150,22 @@ export function getDefaultHybridCapBank(
     const vout = dcdcState?.Vout_V ?? 48;
     const targetCo = Math.max(20, dcdcState?.Co_uF ?? 440);
     const targetEsr = Math.max(1.5, dcdcState?.ESR_Co_mOhm ?? 7.5);
-    if (vout > 120) {
+    if (vout > 75) {
       const unitC = Math.max(100, Math.round(targetCo / 3));
-      const vRate = vout > 360 ? 500 : 450;
+      const vRate = vout <= 125 ? 200 : vout <= 190 ? 250 : vout <= 360 ? 450 : 500;
       return {
         branches: [
           {
             id: 'cout-bulk-elec',
-            label: 'HV Electrolytic Bulk',
+            label: `HV Electrolytic Bulk (${vRate}V)`,
             technology: 'electrolytic',
             qty: 3,
+            seriesCount: 1,
             capEach_uF: unitC,
-            esrEach_mOhm: Math.max(45, Math.round(targetEsr * 3)),
+            esrEach_mOhm: Math.max(40, Math.round(targetEsr * 3)),
             eslEach_nH: 18,
             vRated_V: vRate,
-            iRmsEach_A: 3.1,
+            iRmsEach_A: 3.6,
             mpn: vRate >= 500 ? 'EKMH501VSN331MA45T' : 'B43644B5477M000',
           },
           {
@@ -1991,10 +2173,11 @@ export function getDefaultHybridCapBank(
             label: 'HF MKP Film / MLCC',
             technology: 'film',
             qty: 2,
+            seriesCount: 1,
             capEach_uF: 10,
             esrEach_mOhm: 3.2,
             eslEach_nH: 10,
-            vRated_V: 700,
+            vRated_V: vout > 300 ? 700 : 400,
             iRmsEach_A: 12.0,
             mpn: 'C4AQJBW5200A3LJ',
           },
@@ -2003,8 +2186,8 @@ export function getDefaultHybridCapBank(
     }
 
     const vRate = vout <= 54 ? 80 : 100;
-    const bulkQty = 3;
-    const mlccQty = 2;
+    const bulkQty = Math.max(targetCo > 650 ? 4 : 3, Math.ceil((dcdcState?.Pout_W ?? 3300) / 1400));
+    const mlccQty = targetCo > 650 ? 3 : 2;
     const mlccEach = 10;
     const bulkUnitC = Math.max(47, Math.round((targetCo - mlccQty * mlccEach * 0.75) / bulkQty));
     const bulkUnitEsr = Math.max(12, Number((targetEsr * bulkQty * 1.15).toFixed(1)));
@@ -2015,6 +2198,7 @@ export function getDefaultHybridCapBank(
           label: 'Bulk Electrolytic',
           technology: 'electrolytic',
           qty: bulkQty,
+          seriesCount: 1,
           capEach_uF: bulkUnitC,
           esrEach_mOhm: bulkUnitEsr,
           eslEach_nH: 12,
@@ -2027,6 +2211,7 @@ export function getDefaultHybridCapBank(
           label: 'HF X7S MLCC',
           technology: 'mlcc',
           qty: mlccQty,
+          seriesCount: 1,
           capEach_uF: mlccEach,
           esrEach_mOhm: 2.2,
           eslEach_nH: 0.9,
@@ -2044,33 +2229,37 @@ export function getDefaultHybridCapBank(
   }
   const vdc = acdcState?.Vdc_bus_V ?? 400;
   const targetCdc = Math.max(220, acdcState?.Cdc_uF ?? 2240);
-  const bulkQty = vdc > 500 ? 4 : 4;
-  const bulkUnitC = Math.max(220, Math.round((targetCdc - 40) / bulkQty));
+  const isHvBus = vdc > 460;
+  const bulkSeries = isHvBus ? 2 : 1;
+  const bulkQty = Math.max(4, Math.ceil((acdcState?.Pout_W ?? 3300) / 1400));
+  const bulkUnitC = Math.max(220, Math.round(((targetCdc - 40) * bulkSeries) / bulkQty));
   return {
     branches: [
       {
         id: 'cdc-bulk-elec',
-        label: vdc > 500 ? 'HV Snap-In Elec (500V)' : 'HV Snap-In Elec (450V)',
+        label: isHvBus ? 'HV Snap-In Elec (2S×500V)' : 'HV Snap-In Elec (500V)',
         technology: 'electrolytic',
         qty: bulkQty,
+        seriesCount: bulkSeries,
         capEach_uF: bulkUnitC,
-        esrEach_mOhm: Math.max(60, Math.round((acdcState?.ESR_Cdc_mOhm ?? 18) * bulkQty)),
+        esrEach_mOhm: Math.max(60, Math.round(((acdcState?.ESR_Cdc_mOhm ?? 18) * bulkQty) / bulkSeries)),
         eslEach_nH: 18,
-        vRated_V: vdc > 500 ? 500 : 450,
-        iRmsEach_A: 3.25,
-        mpn: vdc > 500 ? 'EKMH501VSN331MA45T' : 'LGN2W561MELC45',
+        vRated_V: 500,
+        iRmsEach_A: 4.5,
+        mpn: 'EKMH501VSN331MA45T',
       },
       {
         id: 'cdc-hf-film',
         label: 'HF MKP Commutation Film',
         technology: 'film',
         qty: 2,
+        seriesCount: 1,
         capEach_uF: 20,
         esrEach_mOhm: 2.8,
         eslEach_nH: 12,
-        vRated_V: vdc > 500 ? 900 : 700,
+        vRated_V: isHvBus ? 1100 : 700,
         iRmsEach_A: 21.0,
-        mpn: vdc > 500 ? 'B32776G8306K000' : 'C4AQJBW5200A3LJ',
+        mpn: isHvBus ? 'B32776G8306K000' : 'C4AQJBW5200A3LJ',
       },
     ],
   };
@@ -2365,14 +2554,16 @@ export function solveHybridCapBank(
   // Per-branch effective parameters & admittance at fsw
   const preBranches = safeBranches.map((b) => {
     const qty = Math.max(1, Math.round(b.qty));
+    const S = Math.max(1, Math.min(4, Math.round(b.seriesCount ?? 1)));
     const isMlcc = b.technology === 'mlcc';
-    const vRatio = isMlcc ? Math.min(1.0, opts.V_op_pk_V / Math.max(10, b.vRated_V)) : 0;
+    const vRatio = isMlcc ? Math.min(1.0, (opts.V_op_pk_V / S) / Math.max(10, b.vRated_V)) : 0;
     const biasFactor = isMlcc ? Math.max(0.32, 1 - 0.8 * Math.pow(vRatio, 1.35)) : 1.0;
     const effCapEach_uF = b.capEach_uF * biasFactor;
-    const branchCapNominal_uF = b.capEach_uF * qty;
-    const branchCapEff_uF = effCapEach_uF * qty;
-    const branchEsr_mOhm = Math.max(0.1, b.esrEach_mOhm) / qty;
-    const branchEsl_nH = Math.max(0.1, b.eslEach_nH) / qty;
+    const branchCapNominal_uF = (b.capEach_uF * qty) / S;
+    const branchCapEff_uF = (effCapEach_uF * qty) / S;
+    const branchEsr_mOhm = (Math.max(0.1, b.esrEach_mOhm) * S) / qty;
+    const branchEsl_nH = (Math.max(0.1, b.eslEach_nH) * S) / qty;
+    const branchVRated_V = b.vRated_V * S;
 
     const R = branchEsr_mOhm * 1e-3;
     const C = Math.max(1e-12, branchCapEff_uF * 1e-6);
@@ -2386,7 +2577,8 @@ export function solveHybridCapBank(
     const f_srf_kHz = (1 / (2 * Math.PI * Math.sqrt(L * C))) * 1e-3;
 
     return {
-      branch: { ...b, qty },
+      branch: { ...b, qty, seriesCount: S },
+      branchVRated_V,
       effCapEach_uF,
       mlccBiasDerate_pct: Number(((1 - biasFactor) * 100).toFixed(1)),
       branchCapNominal_uF,
@@ -2425,10 +2617,10 @@ export function solveHybridCapBank(
     const I_per_cap_A = I_total_branch_A / pb.branch.qty;
     const rippleShare_pct = (pb.Ymag / sumYmag) * 100;
     const rippleUtilization_pct = (I_per_cap_A / Math.max(0.1, pb.branch.iRmsEach_A)) * 100;
-    const voltageDerating_pct = (opts.V_op_pk_V / Math.max(1, pb.branch.vRated_V)) * 100;
+    const voltageDerating_pct = (opts.V_op_pk_V / Math.max(1, pb.branchVRated_V)) * 100;
 
     const P_loss_branch_W = I_total_branch_A * I_total_branch_A * (pb.branchEsr_mOhm * 1e-3);
-    const P_loss_per_cap_W = P_loss_branch_W / pb.branch.qty;
+    const P_loss_per_cap_W = P_loss_branch_W / (pb.branch.qty * (pb.branch.seriesCount ?? 1));
 
     const defaults = defaultRthAndLifeForTech(pb.branch.technology);
     const rth = pb.branch.rthCa_CW ?? defaults.rth;
@@ -2531,8 +2723,8 @@ export function solveHybridCapBank(
     }
   }
 
-  const totalUnits = branches.reduce((s, b) => s + b.branch.qty, 0);
-  const minVoltageRating_V = Math.min(...branches.map((b) => b.branch.vRated_V));
+  const totalUnits = branches.reduce((s, b) => s + b.branch.qty * (b.branch.seriesCount ?? 1), 0);
+  const minVoltageRating_V = Math.min(...branches.map((b) => b.branch.vRated_V * (b.branch.seriesCount ?? 1)));
   const worstVoltageDerating_pct = Math.max(...branches.map((b) => b.voltageDerating_pct));
   const worstRippleUtilization_pct = Math.max(...branches.map((b) => b.rippleUtilization_pct));
   const worstHotspot_C = Math.max(...branches.map((b) => b.T_hotspot_C));
@@ -2556,7 +2748,8 @@ export function solveHybridCapBank(
         ? 'MLCC'
         : 'Film';
     const cStr = b.branch.capEach_uF < 1 ? `${(b.branch.capEach_uF * 1000).toFixed(0)}nF` : `${b.branch.capEach_uF}µF`;
-    return `${b.branch.qty}×${cStr} ${techTag}`;
+    const sPrefix = (b.branch.seriesCount ?? 1) > 1 ? `${b.branch.seriesCount}S×` : '';
+    return `${sPrefix}${b.branch.qty}×${cStr} ${techTag}`;
   });
   const summaryLabel = shortParts.join(' + ');
 
@@ -2594,6 +2787,175 @@ export function solveHybridCapBank(
   };
 }
 
+const STANDARD_CAP_E6_UF = [
+  0.47, 1, 2.2, 4.7, 10, 15, 22, 33, 47, 68, 100, 120, 150, 180, 220, 270, 330, 390, 470, 560, 680, 820, 1000, 1200, 1500, 2200,
+];
+
+function snapCleanCapUf(val: number): number {
+  if (val <= 0.47) return 0.47;
+  let best = STANDARD_CAP_E6_UF[0];
+  let bestErr = Infinity;
+  for (const c of STANDARD_CAP_E6_UF) {
+    const err = Math.abs(c - val) / Math.max(0.1, val);
+    if (err < bestErr) {
+      bestErr = err;
+      best = c;
+    }
+  }
+  return best;
+}
+
+/**
+ * Lock-aware Hybrid Bank Auto-Solver:
+ * Preserves any branch with `locked === true` verbatim, and solves optimal
+ * `seriesCount`, `capEach_uF`, and parallel `qty` for unlocked branches to meet
+ * target capacitance, voltage derating (<=82%), RMS ripple, ESR, L10 life, and anti-resonance safety.
+ */
+export function autoSolveHybridCapBank(opts: {
+  role: HybridCapRole;
+  currentCfg: HybridCapBankConfig;
+  conditions: {
+    fsw_kHz: number;
+    f_lf_Hz?: number;
+    I_hf_rms_A: number;
+    I_lf_rms_A?: number;
+    V_op_pk_V: number;
+    Tamb_C: number;
+  };
+  targetC_uF: number;
+  maxEsr_mOhm?: number;
+}): {
+  config: HybridCapBankConfig;
+  solution: HybridCapBankSolution;
+} {
+  const { currentCfg, conditions, targetC_uF, maxEsr_mOhm } = opts;
+  const branches: CapBranchSpec[] = (currentCfg.branches || []).map((b) => ({ ...b }));
+
+  // 1. Respect locked branches & compute their capacitance contribution
+  let lockedCapEff_uF = 0;
+  for (const b of branches) {
+    if (b.locked) {
+      const s = Math.max(1, Math.min(4, Math.round(b.seriesCount ?? 1)));
+      const q = Math.max(1, Math.round(b.qty));
+      const vRatio = b.technology === 'mlcc' ? Math.min(1, (conditions.V_op_pk_V / s) / Math.max(10, b.vRated_V)) : 0;
+      const bias = b.technology === 'mlcc' ? Math.max(0.32, 1 - 0.8 * Math.pow(vRatio, 1.35)) : 1.0;
+      lockedCapEff_uF += (b.capEach_uF * bias * q) / s;
+    }
+  }
+
+  // 2. Fix seriesCount on unlocked branches for <= 82% voltage derating
+  for (const b of branches) {
+    if (b.locked) continue;
+    const reqV = conditions.V_op_pk_V / 0.82;
+    const neededS = Math.max(1, Math.min(3, Math.ceil(reqV / Math.max(10, b.vRated_V))));
+    b.seriesCount = neededS;
+    if (b.vRated_V * neededS < conditions.V_op_pk_V / 0.85) {
+      // Upgrade unit voltage rating if even S=3 is tight
+      b.vRated_V = Math.ceil((conditions.V_op_pk_V / 0.78) / neededS / 50) * 50;
+    }
+  }
+
+  // 3. Identify unlocked bulk branches vs HF decoupling branches
+  const unlockedBulk = branches.filter(
+    (b) => !b.locked && (b.technology === 'electrolytic' || b.technology === 'polymer')
+  );
+  const unlockedFilm = branches.filter((b) => !b.locked && b.technology === 'film');
+  const unlockedMlcc = branches.filter((b) => !b.locked && b.technology === 'mlcc');
+  const primaryBulkList = unlockedBulk.length > 0 ? unlockedBulk : unlockedFilm;
+
+  // Estimate HF branch capacitance (unlocked film + mlcc)
+  let hfEstCap_uF = 0;
+  for (const b of [...unlockedFilm, ...unlockedMlcc]) {
+    if (unlockedBulk.length === 0 && b.technology === 'film') continue;
+    const s = Math.max(1, b.seriesCount ?? 1);
+    const q = Math.max(2, Math.min(6, Math.round(b.qty || 2)));
+    b.qty = q;
+    const vRatio = b.technology === 'mlcc' ? Math.min(1, (conditions.V_op_pk_V / s) / Math.max(10, b.vRated_V)) : 0;
+    const bias = b.technology === 'mlcc' ? Math.max(0.32, 1 - 0.8 * Math.pow(vRatio, 1.35)) : 1.0;
+    hfEstCap_uF += (b.capEach_uF * bias * q) / s;
+  }
+
+  // 4. Size primary unlocked bulk branch(es) for remaining capacitance & RMS ripple
+  const remTargetC_uF = Math.max(10, targetC_uF - lockedCapEff_uF - hfEstCap_uF);
+  const perBranchTargetC = remTargetC_uF / Math.max(1, primaryBulkList.length);
+  const totalRmsEst = Math.hypot(conditions.I_hf_rms_A, conditions.I_lf_rms_A ?? 0);
+
+  for (const b of primaryBulkList) {
+    const s = Math.max(1, b.seriesCount ?? 1);
+    const minQtyForRms = Math.max(2, Math.ceil((totalRmsEst * 0.75) / Math.max(0.5, b.iRmsEach_A * 0.78)));
+    const minQtyForEsr =
+      maxEsr_mOhm && maxEsr_mOhm > 0.5
+        ? Math.max(2, Math.ceil((b.esrEach_mOhm * s) / (maxEsr_mOhm * 1.1)))
+        : 2;
+    let q = Math.min(12, Math.max(minQtyForRms, minQtyForEsr, 3));
+    const idealEach_uF = (perBranchTargetC * s) / q;
+    const snapped = snapCleanCapUf(idealEach_uF);
+    // Recompute qty if snapping shifted capacity below target
+    const qForCap = Math.max(1, Math.ceil((perBranchTargetC * s) / Math.max(0.1, snapped)));
+    if (qForCap <= 12) {
+      b.capEach_uF = snapped;
+      q = Math.max(q, qForCap);
+    } else {
+      const larger = snapCleanCapUf((perBranchTargetC * s) / 8);
+      b.capEach_uF = larger;
+      q = Math.min(16, Math.max(q, Math.ceil((perBranchTargetC * s) / Math.max(0.1, larger))));
+    }
+    b.qty = q;
+  }
+
+  // 5. Iterative solve-and-polish pass (ripple, thermal hotspot, L10 >= 20k hrs, anti-resonance, min target C)
+  let candidate: HybridCapBankConfig = { branches };
+  let sol = solveHybridCapBank(candidate, conditions);
+
+  for (let iter = 0; iter < 16; iter++) {
+    const capShort = sol.totalCapEff_uF < targetC_uF * 0.96;
+    const esrHigh = maxEsr_mOhm !== undefined && sol.esrEffAtFsw_mOhm > maxEsr_mOhm * 1.15 && primaryBulkList.length > 0;
+    const okNow = sol.status === 'ok' && !capShort && !esrHigh;
+    if (okNow) break;
+
+    let changed = false;
+    // Bump any overloaded unlocked branch qty
+    for (const br of sol.branches) {
+      if (br.branch.locked) continue;
+      if (
+        br.rippleUtilization_pct > 82 ||
+        br.T_hotspot_C > (br.branch.tMax_C ?? 105) - 6 ||
+        br.L10_life_hrs < 22000
+      ) {
+        const targetB = branches.find((x) => x.id === br.branch.id);
+        if (targetB && targetB.qty < 16) {
+          targetB.qty += 1;
+          changed = true;
+        }
+      }
+    }
+    // Shift anti-resonance if high
+    if (!changed && sol.antiResonanceRisk === 'high') {
+      const tweakBranch = unlockedMlcc[0] ?? unlockedFilm[0];
+      if (tweakBranch && tweakBranch.qty < 8) {
+        tweakBranch.qty += 1;
+        changed = true;
+      }
+    }
+    // Bump bulk qty if capShort or esrHigh
+    if (!changed && (capShort || esrHigh) && primaryBulkList.length > 0) {
+      const b0 = primaryBulkList[0];
+      if (b0.qty < 16) {
+        b0.qty += 1;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+    candidate = { branches: branches.map((b) => ({ ...b })) };
+    sol = solveHybridCapBank(candidate, conditions);
+  }
+
+  return {
+    config: candidate,
+    solution: sol,
+  };
+}
+
 /**
  * Expands a HybridCapBankConfig into concrete parallel unit/branch instances for
  * CAD schematics, LTspice (.asc), QSPICE (.qsch), SPICE (.cir), and PLECS (.plecs).
@@ -2611,10 +2973,14 @@ export function expandHybridCapBankForSpice(
 
   branches.forEach((b, bIdx) => {
     const qty = Math.max(1, Math.round(b.qty));
+    const S = Math.max(1, Math.min(4, Math.round(b.seriesCount ?? 1)));
     const isMlcc = b.technology === 'mlcc';
-    const vRatio = isMlcc ? Math.min(1.0, vOpPk_V / Math.max(10, b.vRated_V)) : 0;
+    const vRatio = isMlcc ? Math.min(1.0, (vOpPk_V / S) / Math.max(10, b.vRated_V)) : 0;
     const biasFactor = isMlcc ? Math.max(0.32, 1 - 0.8 * Math.pow(vRatio, 1.35)) : 1.0;
-    const effEach_uF = Math.max(0.001, b.capEach_uF * biasFactor);
+    const effEach_uF = Math.max(0.001, b.capEach_uF * biasFactor) / S;
+    const effEsrEach_mOhm = b.esrEach_mOhm * S;
+    const effEslEach_nH = b.eslEach_nH * S;
+    const effVrated_V = b.vRated_V * S;
     const techChar =
       b.technology === 'electrolytic'
         ? 'E'
@@ -2629,26 +2995,26 @@ export function expandHybridCapBankForSpice(
         units.push({
           refDes: `${prefix}_${techChar}${bIdx + 1}_${i}`,
           branchId: b.id,
-          label: b.label,
+          label: S > 1 ? `${S}S ${b.label}` : b.label,
           technology: b.technology,
-          qtyRepresented: 1,
+          qtyRepresented: S,
           cap_uF: Number(effEach_uF.toFixed(4)),
-          esr_mOhm: Number(Math.max(0.2, b.esrEach_mOhm).toFixed(3)),
-          esl_nH: Number(Math.max(0.2, b.eslEach_nH).toFixed(2)),
-          vRated_V: b.vRated_V,
+          esr_mOhm: Number(Math.max(0.2, effEsrEach_mOhm).toFixed(3)),
+          esl_nH: Number(Math.max(0.2, effEslEach_nH).toFixed(2)),
+          vRated_V: effVrated_V,
         });
       }
     } else {
       units.push({
         refDes: `${prefix}_${techChar}${bIdx + 1}_X${qty}`,
         branchId: b.id,
-        label: `${qty}x ${b.label}`,
+        label: `${S > 1 ? `${S}S×` : ''}${qty}x ${b.label}`,
         technology: b.technology,
-        qtyRepresented: qty,
+        qtyRepresented: qty * S,
         cap_uF: Number((effEach_uF * qty).toFixed(4)),
-        esr_mOhm: Number(Math.max(0.1, b.esrEach_mOhm / qty).toFixed(3)),
-        esl_nH: Number(Math.max(0.1, b.eslEach_nH / qty).toFixed(2)),
-        vRated_V: b.vRated_V,
+        esr_mOhm: Number(Math.max(0.1, effEsrEach_mOhm / qty).toFixed(3)),
+        esl_nH: Number(Math.max(0.1, effEslEach_nH / qty).toFixed(2)),
+        vRated_V: effVrated_V,
       });
     }
   });

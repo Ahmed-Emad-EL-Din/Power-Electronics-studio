@@ -308,6 +308,8 @@ export interface CapBranchSpec {
   label: string;
   technology: CapTechnology;
   qty: number;
+  seriesCount?: number;
+  locked?: boolean;
   capEach_uF: number;
   esrEach_mOhm: number;
   eslEach_nH: number;
