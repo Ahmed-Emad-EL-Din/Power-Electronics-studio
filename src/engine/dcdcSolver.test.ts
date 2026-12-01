@@ -2612,6 +2612,7 @@ test('Closed-loop PSFB current-mode (PCMC/ACMC) vs VMC (Type-III/2P2Z) compensat
     assert.ok(txt.includes('B_EA') && txt.includes('R_EA_P') && txt.includes('R_EA_OUT'), `${label} PCMC uses buffered Op-Amp EA`);
     assert.ok(txt.includes('R_COMP_2') && txt.includes('C_COMP_1') && txt.includes('C_COMP_2'), `${label} PCMC includes Type-II passive feedback`);
     assert.ok(txt.includes('(V(v_out_l)-V(v_out))*1000.0'), `${label} PCMC B_DCMD senses output inductor current via node voltage difference`);
+    assert.ok(txt.includes('R_FB_BOT_VAL=') && txt.includes('{R_FB_BOT_VAL}'), `${label} parameterizes R_FB_BOT on VOUT_REF`);
     assert.ok(!txt.includes('B_ERR'), `${label} must not emit legacy shorted B_ERR`);
   }
   assert.ok(!pcmcCir.includes('limit('), 'SPICE .cir uses portable min(max(...)) instead of limit(...)');

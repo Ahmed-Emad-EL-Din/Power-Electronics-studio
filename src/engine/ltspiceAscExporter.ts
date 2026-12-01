@@ -775,7 +775,7 @@ export function generateDcDcLtspiceAsc(
       const gCs = 1 / rSenseEff;
       const iOutNom = state.Pout_W / Math.max(1, state.Vout_V);
       const dCmdExpr = isCurrentMode
-        ? `V=limit({D_INIT}+${kiInner.toFixed(5)}*((V(comp_node)-{D_INIT}*4.0)*${gCs.toFixed(3)}+${iOutNom.toFixed(2)}-(V(v_out_l)-V(v_out))*1000.0),0.08,0.92)`
+        ? `V=limit({D_INIT}*(VOUT_REF/${state.Vout_V.toFixed(2)})+${kiInner.toFixed(5)}*((V(comp_node)-{D_INIT}*4.0)*${gCs.toFixed(3)}+${iOutNom.toFixed(2)}*(VOUT_REF/${state.Vout_V.toFixed(2)})-(V(v_out_l)-V(v_out))*1000.0),0.08,0.92)`
         : 'V=limit(V(comp_node)*0.25,0.08,0.92)';
 
       const bdcmd = asc.placeVerticalSource(
@@ -914,7 +914,7 @@ export function generateDcDcLtspiceAsc(
   if (isOta) {
     asc.flag(1040, 768, 'v_out');
     const rTop = asc.placeVerticalRes(1040, 816, 'R_FB_TOP', `${res.R1_ota_kOhm.toFixed(2)}k`);
-    const rBot = asc.placeVerticalRes(1040, 960, 'R_FB_BOT', `${res.R4_ota_kOhm.toFixed(2)}k`);
+    const rBot = asc.placeVerticalRes(1040, 960, 'R_FB_BOT', '{R_FB_BOT_VAL}');
     asc.wirePath([[1040, 768], rTop.top]);
     asc.wirePath([rTop.bot, [1040, 928], rBot.top]);
     asc.wirePath([[1040, 928], [1168, 928]]);
@@ -955,12 +955,11 @@ export function generateDcDcLtspiceAsc(
     asc.gnd(c2.bot[0], c2.bot[1]);
   } else {
     const r1ScaledK = res.R1_kOhm * vmcScale;
-    const rFbBotK = Math.max(0.2, (r1ScaledK * 2.5) / Math.max(0.5, state.Vout_V - 2.5));
     asc.flag(1008, 896, 'v_out');
     const r1 = asc.placeHorizontalRes(1040, 896, 'R_COMP_1', `${r1ScaledK.toFixed(2)}k`);
     asc.wirePath([[1008, 896], r1.left]);
     asc.flag(1152, 896, 'fb_node');
-    const rBot = asc.placeVerticalRes(1152, 960, 'R_FB_BOT', `${rFbBotK.toFixed(3)}k`);
+    const rBot = asc.placeVerticalRes(1152, 960, 'R_FB_BOT', '{R_FB_BOT_VAL}');
     asc.wirePath([[1152, 896], rBot.top]);
     asc.gnd(rBot.bot[0], rBot.bot[1]);
 
@@ -1019,10 +1018,12 @@ export function generateDcDcLtspiceAsc(
   // ZONE 6A: SPICE PARAMETERS & SIMULATION COMMANDS
   // --------------------------------------------------------------------------
   const X_DIR = 1984;
+  const rFbTopOhmParam = (isOta ? res.R1_ota_kOhm : res.R1_kOhm * vmcScale) * 1000;
+  const vrefParam = isOta ? '1.25' : '2.5';
   asc.directive(
     X_DIR,
     720,
-    `.param FSW=${fswHz} TSW={1/FSW} TDEAD=${tDead_ns}n D_INIT=${deff.toFixed(4)} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} VGS_DRV=${vgsDrv}`
+    `.param FSW=${fswHz} TSW={1/FSW} TDEAD=${tDead_ns}n D_INIT=${deff.toFixed(4)} VIN=${state.Vin_nom_V} VOUT_REF=${state.Vout_V} VGS_DRV=${vgsDrv} R_FB_BOT_VAL={${rFbTopOhmParam.toFixed(1)}/max(0.1,VOUT_REF/${vrefParam}-1)}`
   );
   asc.directive(
     X_DIR,
@@ -1513,7 +1514,7 @@ export function generateCombinedSystemLtspiceAsc(
   asc.directive(
     80,
     Y_DIR + 40,
-    `.param FSW_DC=${fswDcHz} TSW_DC={1/FSW_DC} TDEAD_DC=${Math.max(20, dcdcState.deadTime_ns)}n D_INIT_DC=${deff.toFixed(4)} VOUT_REF=${dcdcState.Vout_V} TON=${tOnHalf_ns}n THALF=${half_ns}n TD_A=${tShiftA}n TD_B=${tShiftB}n VGS_DRV=${vgsDc}`
+    `.param FSW_DC=${fswDcHz} TSW_DC={1/FSW_DC} TDEAD_DC=${Math.max(20, dcdcState.deadTime_ns)}n D_INIT_DC=${deff.toFixed(4)} VOUT_REF=${dcdcState.Vout_V} TON=${tOnHalf_ns}n THALF=${half_ns}n TD_A=${tShiftA}n TD_B=${tShiftB}n VGS_DRV=${vgsDc} R_FB_BOT_VAL={${((!dcdcRes.isTwoZeroComp && dcdcRes.type2Architecture === 'ota' ? dcdcRes.R1_ota_kOhm : dcdcRes.R1_kOhm * (!dcdcRes.isLLC && (dcdcState.controlType === '2p2z' || dcdcState.controlType === 'type-iii') ? 0.25 : 1.0)) * 1000).toFixed(1)}/max(0.1,VOUT_REF/${!dcdcRes.isTwoZeroComp && dcdcRes.type2Architecture === 'ota' ? '1.25' : '2.5'}-1)}`
   );
   asc.directive(
     80,
