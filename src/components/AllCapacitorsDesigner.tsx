@@ -312,7 +312,10 @@ export const AllCapacitorsDesigner: React.FC<AllCapacitorsDesignerProps> = ({
       f_lf_Hz: 0,
       I_hf_rms_A: dcdcRes?.ICo_rms_A ?? 12,
       I_lf_rms_A: 0,
-      V_op_pk_V: (dcdcState?.Vout_V ?? 48) * 1.05,
+      V_op_pk_V:
+        (dcdcState?.isBatteryCharger
+          ? Math.max(dcdcState.Vout_V, dcdcState.Vout_max_V ?? dcdcState.Vout_V)
+          : dcdcState?.Vout_V ?? 48) * 1.05,
       Tamb_C: dcdcState?.Tamb_C ?? 45,
     };
   }, [hybridRole, dcdcState, dcdcRes, acdcState, acdcRes]);

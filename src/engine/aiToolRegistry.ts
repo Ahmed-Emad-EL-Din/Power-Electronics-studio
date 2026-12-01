@@ -275,6 +275,11 @@ function sanitizeDcdcPatch(raw: Record<string, unknown>): Partial<DcDcDesignStat
   allowedKeys.add('ota_gm_mS');
   allowedKeys.add('Tj_max_limit_C');
   allowedKeys.add('Vout_ripple_max_pct');
+  allowedKeys.add('Iout_ripple_max_pct');
+  allowedKeys.add('isBatteryCharger');
+  allowedKeys.add('Vout_min_V');
+  allowedKeys.add('Vout_max_V');
+  allowedKeys.add('Iout_max_A');
   allowedKeys.add('kelvinSourcePri');
   allowedKeys.add('Rth_TIM_CW');
   allowedKeys.add('Rth_TIM_sec_CW');
@@ -467,6 +472,17 @@ export function createAiToolSession(initialInput?: Partial<AiWorkspaceFullContex
         windowFill_pct: Number(dcdcRes.windowFill_pct.toFixed(1)),
         zvsAchieved: dcdcRes.zvsAchieved,
         Vout_ripple_mVpp: Number(dcdcRes.Vout_ripple_mVpp.toFixed(1)),
+        Iout_ripple_pct: Number(dcdcRes.Iout_ripple_pct.toFixed(1)),
+        Iout_ripple_ok: dcdcRes.Iout_ripple_ok,
+        isBatteryCharger: dcdcRes.isBatteryCharger,
+        ...(dcdcRes.isBatteryCharger
+          ? {
+              Vout_min_V: dcdcRes.Vout_min_V,
+              Vout_max_V: dcdcRes.Vout_max_V,
+              Iout_chg_max_A: Number(dcdcRes.Iout_chg_max_A.toFixed(1)),
+              chargerVoutMaxRegulates: dcdcRes.chargerVoutMaxRegulates,
+            }
+          : {}),
         control: {
           controlType: trialState.controlType,
           type2Architecture: dcdcRes.type2Architecture,

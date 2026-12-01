@@ -16,6 +16,10 @@ export type DcDcLockableKey =
   | 'Vin_min_V'
   | 'Vin_max_V'
   | 'Vout_V'
+  | 'isBatteryCharger'
+  | 'Vout_min_V'
+  | 'Vout_max_V'
+  | 'Iout_max_A'
   | 'Pout_W'
   | 'fsw_kHz'
   | 'Tamb_C'
@@ -27,6 +31,7 @@ export type DcDcLockableKey =
   | 'Co_uF'
   | 'ESR_Co_mOhm'
   | 'Vout_ripple_max_pct'
+  | 'Iout_ripple_max_pct'
   | 'coreId'
   | 'materialId'
   | 'Np_turns'
@@ -90,6 +95,10 @@ export const DCDC_DEFAULT_LOCKS: Record<DcDcLockableKey, boolean> = {
   Vin_min_V: true,
   Vin_max_V: true,
   Vout_V: true,
+  isBatteryCharger: true,
+  Vout_min_V: true,
+  Vout_max_V: true,
+  Iout_max_A: true,
   Pout_W: true,
   fsw_kHz: true,
   Tamb_C: true,
@@ -101,6 +110,7 @@ export const DCDC_DEFAULT_LOCKS: Record<DcDcLockableKey, boolean> = {
   Co_uF: false,
   ESR_Co_mOhm: false,
   Vout_ripple_max_pct: true,
+  Iout_ripple_max_pct: true,
   coreId: false,
   materialId: false,
   Np_turns: false,
@@ -205,10 +215,14 @@ export function selectOptimalSecDeviceId(
     0.2,
     overrideTurnsRatio_n ?? state.Np_turns / Math.max(1, state.Ns_turns)
   );
+  const vOutMaxChg = state.isBatteryCharger
+    ? Math.max(state.Vout_V, state.Vout_max_V ?? state.Vout_V * 1.18)
+    : state.Vout_V;
+  const vSecBase = Math.max(state.Vin_max_V / n, vOutMaxChg);
   const vSecPkEst =
     state.txType === 'center-tapped'
-      ? (2 * state.Vin_max_V) / n
-      : state.Vin_max_V / n;
+      ? 2 * vSecBase
+      : vSecBase;
   const wantDiode = state.rectMode === 'schottky-diode';
   const hasPriActive = state.clampVariant === 'active-clamp';
   const hasPriDiode = state.clampVariant === 'pri-diode-clamp';
@@ -441,6 +455,13 @@ export function optimizeDcDcUnlocked(
   }
 
   // 5. Coupled Voltage & Transformer Turns Ratio (Vin, Vout, turnsRatio_n, Np, Ns)
+  const isCharger = Boolean(next.isBatteryCharger);
+  const vOutMinChg = isCharger
+    ? Math.max(5, Math.min(next.Vout_V, next.Vout_min_V ?? Number((next.Vout_V * 0.7).toFixed(1))))
+    : next.Vout_V;
+  const vOutMaxChg = isCharger
+    ? Math.max(next.Vout_V, next.Vout_max_V ?? Number((next.Vout_V * 1.18).toFixed(1)))
+    : next.Vout_V;
   const targetDeff = 0.72;
   const bridgeFactor = isHalfBridge ? 0.5 : 1.0;
   const cdrFactor = isCDR ? 2.0 : 1.0;
@@ -462,7 +483,11 @@ export function optimizeDcDcUnlocked(
     applyNum('turnsRatio_n', 'Turns Ratio n', nFromTurns, ':1', 'Derived from locked Np / Ns');
   } else if (isCanEdit('turnsRatio_n')) {
     const nIdeal = isLLC
-      ? (bridgeFactor * next.Vin_nom_V) / (cdrFactor * Math.max(1, next.Vout_V))
+      ? isCharger
+        ? (bridgeFactor * next.Vin_nom_V) / (cdrFactor * Math.max(1, Math.sqrt(vOutMinChg * vOutMaxChg)))
+        : (bridgeFactor * next.Vin_nom_V) / (cdrFactor * Math.max(1, next.Vout_V))
+      : isCharger
+      ? (0.82 * Math.max(24, next.Vin_min_V)) / (cdrFactor * Math.max(1, vOutMaxChg))
       : (targetDeff * next.Vin_nom_V) / (cdrFactor * Math.max(1, next.Vout_V));
     const nOpt = clamp(Number(roundTo(nIdeal, 0.05).toFixed(2)), 0.25, 20);
     applyNum(
@@ -470,7 +495,13 @@ export function optimizeDcDcUnlocked(
       'Turns Ratio n',
       nOpt,
       ':1',
-      isLLC ? 'Unity gain (M = 1.0) at nominal Vin' : 'Optimal Deff ≈ 72% with low-line headroom'
+      isCharger
+        ? isLLC
+          ? `Centered at √(Vmin·Vmax) = ${Math.sqrt(vOutMinChg * vOutMaxChg).toFixed(1)} V for wide charger range`
+          : `Sized for Vout,max=${vOutMaxChg} V at Vin,min=${next.Vin_min_V} V (Deff,max ≤ 0.82)`
+        : isLLC
+        ? 'Unity gain (M = 1.0) at nominal Vin'
+        : 'Optimal Deff ≈ 72% with low-line headroom'
     );
   } else if (isCanEdit('Vin_nom_V')) {
     const vinIdeal = isLLC
@@ -499,7 +530,10 @@ export function optimizeDcDcUnlocked(
   const Vout = Math.max(5, next.Vout_V);
   const Pout = Math.max(50, next.Pout_W);
   const n = Math.max(0.2, next.turnsRatio_n);
-  const Iout_total = Pout / Vout;
+  const Iout_chg_max = isCharger
+    ? Math.max(Pout / Vout, next.Iout_max_A ?? Pout / Math.max(5, vOutMinChg))
+    : Pout / Vout;
+  const Iout_total = Math.max(Pout / Vout, Iout_chg_max);
   const Iout_phase = Iout_total / nPhases;
   const k_refl = isCDR ? 1 / (2 * n) : 1 / n;
   const Ipri_est = Math.max(0.5, Iout_phase * k_refl);
@@ -509,7 +543,7 @@ export function optimizeDcDcUnlocked(
     : clamp(isCDR ? (2 * n * Vout) / Vin : (n * Vout) / Vin, 0.15, 0.92);
   const Deff_wc_est = isLLC
     ? 0.94
-    : clamp(isCDR ? (2 * n * Vout) / Vin_min : (n * Vout) / Vin_min, 0.15, 0.90);
+    : clamp(isCDR ? (2 * n * vOutMaxChg) / Vin_min : (n * vOutMaxChg) / Vin_min, 0.15, 0.90);
 
   const material = MATERIAL_DATABASE.find((m) => m.id === next.materialId) || MATERIAL_DATABASE[0];
 
@@ -615,12 +649,14 @@ export function optimizeDcDcUnlocked(
   // 9. Magnetizing Inductance Lm_uH
   if (isCanEdit('Lm_uH')) {
     if (isLLC) {
-      const lmFromLn = 5.5 * next.Llk_uH;
+      const chgSpan = isCharger ? vOutMaxChg / Math.max(5, vOutMinChg) : 1.0;
+      const targetLn = chgSpan >= 1.35 ? 3.5 : chgSpan > 1.15 ? 4.2 : 5.5;
+      const lmFromLn = targetLn * next.Llk_uH;
       const td_s = Math.max(40e-9, next.deadTime_ns * 1e-9);
       const imMinZvs = Math.max(0.3, (2 * Coss_total_F * V_bridge) / td_s);
       const lmMaxZvs_uH = ((V_bridge * (Tsw / 4)) / imMinZvs) * 1e6;
       const lmOpt = clamp(roundTo(Math.min(lmFromLn, lmMaxZvs_uH), 5), 15, 2500);
-      applyNum('Lm_uH', 'Lm', lmOpt, 'µH', 'Optimal Ln ≈ 5.5 with full ZVS magnetizing current');
+      applyNum('Lm_uH', 'Lm', lmOpt, 'µH', `Optimal Ln ≈ ${targetLn.toFixed(1)} with full ZVS magnetizing current`);
     } else {
       const voltSecHalf = V_bridge * (Deff_est * Tsw * 0.5);
       const imTarget = Math.max(0.25, 0.07 * Ipri_est);
@@ -633,31 +669,33 @@ export function optimizeDcDcUnlocked(
   const rippleSpecPct = isCanEdit('Vout_ripple_max_pct')
     ? 0.4
     : clamp(next.Vout_ripple_max_pct ?? 0.5, 0.05, 10);
+  const iRippleSpecPct = isCanEdit('Iout_ripple_max_pct')
+    ? 22
+    : clamp(next.Iout_ripple_max_pct ?? 30, 2, 80);
   const dVrip_target = Math.max(0.01, (rippleSpecPct / 100) * Vout);
 
   if (!isLLC && isCanEdit('Lo_uH')) {
-    const V_lo_on = Math.max(2, Vin / n - (isCDR ? Vout * 0.5 : Vout));
-    const deltaIL_target = Math.max(0.5, 0.22 * Iout_phase);
+    const V_lo_on = Math.max(2, Vin / n - (isCDR ? vOutMinChg * 0.5 : vOutMinChg));
+    const deltaIL_target = Math.max(0.3, ((iRippleSpecPct * 0.9) / 100) * Iout_phase);
     let loOpt = clamp(
       Math.round(((V_lo_on * (Deff_est * Tsw * 0.5)) / deltaIL_target) * 1e6),
       2,
-      500
+      1200
     );
-    if (!isCanEdit('Co_uF')) {
-      let loRes = solveDcDcDesign({ ...next, Lo_uH: loOpt });
-      while (loRes.Vout_ripple_mVpp > dVrip_target * 1e3 && loOpt < 500) {
-        loOpt = Math.min(500, Math.ceil((loOpt * 1.25) / 2) * 2);
-        loRes = solveDcDcDesign({ ...next, Lo_uH: loOpt });
-      }
+    let loRes = solveDcDcDesign({ ...next, Lo_uH: loOpt });
+    while (
+      (!loRes.Iout_ripple_ok || (!isCanEdit('Co_uF') && loRes.Vout_ripple_mVpp > dVrip_target * 1e3)) &&
+      loOpt < 1200
+    ) {
+      loOpt = Math.min(1200, Math.ceil((loOpt * 1.2) / 2) * 2);
+      loRes = solveDcDcDesign({ ...next, Lo_uH: loOpt });
     }
     applyNum(
       'Lo_uH',
       'Lo',
       loOpt,
       'µH',
-      !isCanEdit('Co_uF')
-        ? `Sized for ΔI_L & ≤${rippleSpecPct.toFixed(2)}% Vout ripple with locked Co`
-        : 'Targeted ~22% peak-to-peak inductor current ripple'
+      `Sized for ΔI_out ≤ ${iRippleSpecPct.toFixed(0)}%${!isCanEdit('Co_uF') ? ` & ΔV_out ≤ ${rippleSpecPct.toFixed(2)}%` : ''}`
     );
   }
 
@@ -1177,15 +1215,15 @@ export function optimizeDcDcUnlocked(
         name: 'Secondary Output Bulk + Ripple Filter Bank',
         role: 'output-filter',
         targetC_uF: capTargetTry,
-        V_op_pk_V: next.Vout_V * 1.05,
-        V_min_rated_V: Math.ceil((next.Vout_V * 1.05) / 0.78),
+        V_op_pk_V: vOutMaxChg * 1.05,
+        V_min_rated_V: Math.ceil((vOutMaxChg * 1.05) / 0.78),
         I_lf_rms_A: 0,
         I_hf_rms_A: postTxRes.ICo_rms_A,
         I_total_rms_A: postTxRes.ICo_rms_A,
         f_sw_kHz: postTxRes.fRipple_out_kHz,
         Tamb_C: next.Tamb_C,
         recommendedDielectrics:
-          next.Vout_V > 120 ? ['mkp-dc-link', 'hv-elec'] : ['polymer-hybrid', 'low-z-elec', 'mlcc-x7r'],
+          vOutMaxChg > 120 ? ['mkp-dc-link', 'hv-elec'] : ['polymer-hybrid', 'low-z-elec', 'mlcc-x7r'],
         description: 'Physical output capacitor bank sync target',
       },
       {},
@@ -1208,15 +1246,15 @@ export function optimizeDcDcUnlocked(
           name: 'Secondary Output Bulk + Ripple Filter Bank',
           role: 'output-filter',
           targetC_uF: capTargetTry,
-          V_op_pk_V: next.Vout_V * 1.05,
-          V_min_rated_V: Math.ceil((next.Vout_V * 1.05) / 0.78),
+          V_op_pk_V: vOutMaxChg * 1.05,
+          V_min_rated_V: Math.ceil((vOutMaxChg * 1.05) / 0.78),
           I_lf_rms_A: 0,
           I_hf_rms_A: postTxRes.ICo_rms_A,
           I_total_rms_A: postTxRes.ICo_rms_A,
           f_sw_kHz: postTxRes.fRipple_out_kHz,
           Tamb_C: next.Tamb_C,
           recommendedDielectrics:
-            next.Vout_V > 120 ? ['mkp-dc-link', 'hv-elec'] : ['polymer-hybrid', 'low-z-elec', 'mlcc-x7r'],
+            vOutMaxChg > 120 ? ['mkp-dc-link', 'hv-elec'] : ['polymer-hybrid', 'low-z-elec', 'mlcc-x7r'],
           description: 'Physical output capacitor bank sync target',
         },
         {},
@@ -1232,15 +1270,15 @@ export function optimizeDcDcUnlocked(
       applyNum('ESR_Co_mOhm', 'ESR Co', syncedEsr, 'mΩ', `Synced physical ${outCapSol.unitPart.mpn} bank ESR`);
     }
     const postCapRes = solveDcDcDesign(next);
-    if (!isLLC && postCapRes.Vout_ripple_mVpp > vRippleLimit_mVpp && isCanEdit('Lo_uH')) {
+    if (!isLLC && (postCapRes.Vout_ripple_mVpp > vRippleLimit_mVpp || !postCapRes.Iout_ripple_ok) && isCanEdit('Lo_uH')) {
       let loBoost = next.Lo_uH;
       let loCheck = postCapRes;
-      while (loCheck.Vout_ripple_mVpp > vRippleLimit_mVpp && loBoost < 500) {
-        loBoost = Math.min(500, Math.ceil((loBoost * 1.25) / 2) * 2);
+      while ((loCheck.Vout_ripple_mVpp > vRippleLimit_mVpp || !loCheck.Iout_ripple_ok) && loBoost < 1200) {
+        loBoost = Math.min(1200, Math.ceil((loBoost * 1.2) / 2) * 2);
         loCheck = solveDcDcDesign({ ...next, Lo_uH: loBoost });
       }
       if (loBoost > next.Lo_uH) {
-        applyNum('Lo_uH', 'Lo', loBoost, 'µH', `Increased Lo to meet ≤${rippleSpecPct.toFixed(2)}% ripple limit`);
+        applyNum('Lo_uH', 'Lo', loBoost, 'µH', `Increased Lo to meet ≤${rippleSpecPct.toFixed(2)}% Vout & ≤${iRippleSpecPct.toFixed(0)}% Iout ripple`);
       }
     }
   }
@@ -1398,6 +1436,18 @@ export function optimizeDcDcUnlocked(
       optLimitPct,
       '%',
       `Tracks filter output ripple (${ripRes.Vout_ripple_mVpp.toFixed(1)} mVpp)`
+    );
+  }
+
+  if (isCanEdit('Iout_ripple_max_pct')) {
+    const ripRes = solveDcDcDesign(next);
+    const optIRipPct = clamp(Math.ceil((ripRes.Iout_ripple_pct * 1.05) / 2) * 2, 10, 60);
+    applyNum(
+      'Iout_ripple_max_pct',
+      'ΔIout Limit',
+      optIRipPct,
+      '%',
+      `Tracks output inductor ripple (${ripRes.deltaIout_net_A.toFixed(1)} App)`
     );
   }
 

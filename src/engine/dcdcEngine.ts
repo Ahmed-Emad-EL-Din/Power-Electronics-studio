@@ -259,9 +259,32 @@ export interface DcDcResults {
   Vout_ripple_max_pct: number;
   Vout_ripple_max_mVpp: number;
   Vout_ripple_ok: boolean;
+  Iout_ripple_pct: number;
+  Iout_ripple_max_pct: number;
+  Iout_ripple_max_A: number;
+  Iout_ripple_ok: boolean;
   Co_min_for_ripple_uF: number;
   ESR_max_for_ripple_mOhm: number;
   ICo_rms_A: number;
+
+  // Battery Charger Wide-Vout Operating Envelope
+  isBatteryCharger: boolean;
+  Vout_min_V: number;
+  Vout_max_V: number;
+  Iout_chg_max_A: number;
+  Deff_min: number;
+  M_req_min: number;
+  M_buck_fn24: number;
+  llcMinGainReachable: boolean;
+  chargerVoutMaxRegulates: boolean;
+  chargerCurve: {
+    vout_V: number;
+    iout_A: number;
+    pout_W: number;
+    deff: number;
+    fsw_kHz: number;
+    phase: 'CC' | 'CP/CV';
+  }[];
 
   // Magnetics (iGSE + 1D Dowell + Core Saturation B-Im Analysis)
   Np_actual: number;
@@ -666,8 +689,18 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
   const Vin = state.Vin_nom_V;
   const Vout = state.Vout_V;
   const Pout = state.Pout_W;
+  const isBatteryCharger = Boolean(state.isBatteryCharger);
+  const Vout_min_V = isBatteryCharger
+    ? Math.max(5, Math.min(Vout, state.Vout_min_V ?? Number((Vout * 0.7).toFixed(1))))
+    : Vout;
+  const Vout_max_V = isBatteryCharger
+    ? Math.max(Vout, state.Vout_max_V ?? Number((Vout * 1.18).toFixed(1)))
+    : Vout;
   const Iout_total_A = Pout / Math.max(Vout, 1);
-  const Iout_phase_A = Iout_total_A / nPhases;
+  const Iout_chg_max_A = isBatteryCharger
+    ? Math.max(0.5, state.Iout_max_A && state.Iout_max_A > 0 ? state.Iout_max_A : Iout_total_A)
+    : Iout_total_A;
+  const Iout_phase_A = Math.max(Iout_total_A, isBatteryCharger ? Iout_chg_max_A : 0) / nPhases;
 
   // Derive physical transformer turns ratio strictly from actual integer winding turns
   const Np_actual = Math.max(1, Math.round(state.Np_turns));
@@ -697,6 +730,7 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
 
   // Effective duty cycle, duty loss, worst-case low-line envelope, or LLC FHA Voltage Gain
   let Deff_nom = 0.72;
+  let Deff_min = 0.72;
   let Dloss_nom = 0.06;
   let D_applied_nom = 0.78;
   let Deff_max = 0.72;
@@ -704,9 +738,13 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
   let D_applied_max = 0.78;
   let M_gain_nom = 1.0;
   let M_req_max = 1.0;
+  let M_req_min = 1.0;
+  let M_buck_fn24 = 0.5;
   let M_peak_zvs = 1.0;
   let llcGainMargin_pct = 20.0;
   let llcRegulatesMinLine = true;
+  let llcMinGainReachable = true;
+  let chargerVoutMaxRegulates = true;
 
   if (!isLLC) {
     Deff_nom = Math.min(0.94, isCDR ? (2 * n * Vout) / Vin : (n * Vout) / Vin);
@@ -720,34 +758,52 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
     M_gain_nom = Deff_nom;
 
     const Vin_min_safe = Math.max(10, Math.min(state.Vin_min_V, Vin));
-    Deff_max = Math.min(0.96, isCDR ? (2 * n * Vout) / Vin_min_safe : (n * Vout) / Vin_min_safe);
-    const V_lo_on_min = Vin_min_safe / n - (isCDR ? Vout / 2 : Vout);
+    const Vin_max_safe = Math.max(Vin, state.Vin_max_V);
+    const Vout_hi_wc = isBatteryCharger ? Vout_max_V : Vout;
+    const Vout_lo_wc = isBatteryCharger ? Vout_min_V : Vout;
+    const iPhaseAtVmax = (Pout / Math.max(Vout_hi_wc, 1)) / nPhases;
+
+    Deff_min = Math.min(0.94, isCDR ? (2 * n * Vout_lo_wc) / Vin_max_safe : (n * Vout_lo_wc) / Vin_max_safe);
+    M_req_min = Deff_min;
+
+    const deffMaxRaw = isCDR ? (2 * n * Vout_hi_wc) / Vin_min_safe : (n * Vout_hi_wc) / Vin_min_safe;
+    Deff_max = Math.min(0.98, deffMaxRaw);
+    const V_lo_on_min = Vin_min_safe / n - (isCDR ? Vout_hi_wc / 2 : Vout_hi_wc);
     const dt_on_min = (Deff_max * Tsw) / 2;
     const dILo_est_min = Math.max(0.5, (Math.max(V_lo_on_min, 2) * dt_on_min) / Lo);
-    const I_lo_valley_min = Math.max(0.2, Iout_phase_A - dILo_est_min / 2);
+    const I_lo_valley_min = Math.max(0.2, iPhaseAtVmax - dILo_est_min / 2);
     const Ipri_valley_min = I_lo_valley_min * k_refl;
     Dloss_max = Math.min(0.36, (4 * fsw * Llk * Ipri_valley_min) / Vin_min_safe);
-    D_applied_max = Math.min(0.99, Deff_max + Dloss_max);
-    M_req_max = Deff_max;
+    D_applied_max = Math.min(0.99, deffMaxRaw + Dloss_max);
+    M_req_max = deffMaxRaw;
     M_peak_zvs = 0.96;
     llcGainMargin_pct = ((0.96 - D_applied_max) / 0.96) * 100;
     llcRegulatesMinLine = D_applied_max <= 0.96;
+    chargerVoutMaxRegulates = deffMaxRaw + Dloss_max <= 0.96;
   } else {
     const fn2 = fn_nom * fn_nom;
     const realPart = 1 + (1 / Ln_ratio) * (1 - 1 / Math.max(fn2, 0.05));
     const imagPart = Q_factor * (fn_nom - 1 / Math.max(fn_nom, 0.05));
     M_gain_nom = 1 / Math.sqrt(realPart * realPart + imagPart * imagPart);
     Deff_nom = Math.min(0.96, 1 - (2 * state.deadTime_ns * 1e-9) / Tsw);
+    Deff_min = Deff_nom;
     Dloss_nom = (2 * state.deadTime_ns * 1e-9) / Tsw;
     D_applied_nom = Deff_nom;
     Deff_max = Deff_nom;
     Dloss_max = Dloss_nom;
     D_applied_max = D_applied_nom;
 
-    // LLC Low-Line Peak Inductive-Region Gain & Regulation Margin
+    // LLC Low-Line Peak Inductive-Region Gain & High-Line Minimum Buck Gain (for wide-Vout chargers)
     const Vin_min_safe = Math.max(10, Math.min(state.Vin_min_V, Vin));
+    const Vin_max_safe = Math.max(Vin, state.Vin_max_V);
     const V_bridge_min = isHalfBridge ? Vin_min_safe * 0.5 : Vin_min_safe;
-    M_req_max = ((isCDR ? 2 * n : n) * Vout) / Math.max(10, V_bridge_min);
+    const V_bridge_max = isHalfBridge ? Vin_max_safe * 0.5 : Vin_max_safe;
+    const Vout_hi_wc = isBatteryCharger ? Vout_max_V : Vout;
+    const Vout_lo_wc = isBatteryCharger ? Vout_min_V : Vout;
+
+    M_req_max = ((isCDR ? 2 * n : n) * Vout_hi_wc) / Math.max(10, V_bridge_min);
+    M_req_min = ((isCDR ? 2 * n : n) * Vout_lo_wc) / Math.max(10, V_bridge_max);
+
     let mPeakZvsRaw = 0;
     const fnMinSweep = Math.max(0.22, 0.85 / Math.sqrt(1 + Ln_ratio));
     for (let i = 0; i <= 120; i++) {
@@ -764,25 +820,53 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
     M_peak_zvs = Math.max(0.5, mPeakZvsRaw * 0.96); // 4% realistic dead-time & winding drop allowance
     llcGainMargin_pct = ((M_peak_zvs - M_req_max) / Math.max(0.1, M_req_max)) * 100;
     llcRegulatesMinLine = M_peak_zvs >= M_req_max * 1.03;
+    chargerVoutMaxRegulates = llcRegulatesMinLine;
+
+    // Minimum gain achievable at f_n = 2.4 (max practical PFM switching frequency before burst mode)
+    const fnHi = 2.4;
+    const reHi = 1 + (1 / Ln_ratio) * (1 - 1 / (fnHi * fnHi));
+    const imHi = Q_factor * (fnHi - 1 / fnHi);
+    const M_at_fnHi = 1 / Math.sqrt(reHi * reHi + imHi * imHi);
+    M_buck_fn24 = M_at_fnHi;
+    llcMinGainReachable = !isBatteryCharger || M_at_fnHi <= M_req_min * 1.05;
   }
 
   const phaseShift_deg = D_applied_nom * 180;
 
-  // Output Inductor Ripple & Interleaved Cancellation
+  // Output Inductor Ripple & Interleaved Cancellation (evaluate worst case across charger Vout range if active)
   const fRipple_out_kHz = 2 * state.fsw_kHz * nPhases;
-  const V_lo_applied = Math.max(2, Vin / (isHalfBridge ? 2 * n : n) - (isCDR ? Vout / 2 : Vout));
-  const deltaILo_phase_A = isLLC
-    ? Iout_phase_A * 0.18
-    : (V_lo_applied * (Deff_nom * Tsw * 0.5)) / Lo;
+  const evalPsfbRippleAt = (vInUse: number, vOutUse: number) => {
+    const dUse = Math.min(0.95, isCDR ? (2 * n * vOutUse) / vInUse : (n * vOutUse) / vInUse);
+    const vLo = Math.max(2, vInUse / (isHalfBridge ? 2 * n : n) - (isCDR ? vOutUse / 2 : vOutUse));
+    const dIL = (vLo * (dUse * Tsw * 0.5)) / Lo;
+    let kC = 1.0;
+    if (nPhases === 2) {
+      const dm = dUse % 0.5;
+      kC = dUse >= 0.99 ? 0.05 : (dm * (0.5 - dm)) / Math.max(0.05, dUse * (1 - dUse));
+      kC = Math.max(0.04, Math.min(1.0, kC));
+    }
+    return { dIL, kC, dInet: dIL * nPhases * kC };
+  };
 
+  let deltaILo_phase_A = Iout_phase_A * 0.18;
   let rippleCancel_K = 1.0;
-  if (nPhases === 2) {
-    const d_mod = Deff_nom % 0.5;
-    rippleCancel_K =
-      Deff_nom >= 0.99 ? 0.05 : (d_mod * (0.5 - d_mod)) / Math.max(0.05, Deff_nom * (1 - Deff_nom));
-    rippleCancel_K = Math.max(0.04, Math.min(1.0, rippleCancel_K));
+  let deltaIout_net_A = deltaILo_phase_A * nPhases;
+  if (!isLLC) {
+    const pts = isBatteryCharger
+      ? [
+          evalPsfbRippleAt(Vin, Vout),
+          evalPsfbRippleAt(Vin, Vout_min_V),
+          evalPsfbRippleAt(Vin, Vout_max_V),
+        ]
+      : [evalPsfbRippleAt(Vin, Vout)];
+    const worst = pts.reduce((a, b) => (b.dInet > a.dInet ? b : a), pts[0]);
+    deltaILo_phase_A = worst.dIL;
+    rippleCancel_K = worst.kC;
+    deltaIout_net_A = worst.dInet;
+  } else {
+    deltaIout_net_A = deltaILo_phase_A * nPhases;
   }
-  const deltaIout_net_A = deltaILo_phase_A * nPhases * rippleCancel_K;
+
   const ICo_rms_A = deltaIout_net_A / (2 * Math.sqrt(3));
   const fRipple_Hz = fRipple_out_kHz * 1e3;
   const Vout_ripple_mVpp =
@@ -791,6 +875,43 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
   const Vout_ripple_max_pct = Math.max(0.05, state.Vout_ripple_max_pct ?? 0.5);
   const Vout_ripple_max_mVpp = (Vout_ripple_max_pct / 100) * Vout * 1e3;
   const Vout_ripple_ok = Vout_ripple_mVpp <= Vout_ripple_max_mVpp * 1.005;
+
+  const Iout_ripple_ref_A = Math.max(0.1, Iout_phase_A * nPhases);
+  const Iout_ripple_pct = (deltaIout_net_A / Iout_ripple_ref_A) * 100;
+  const Iout_ripple_max_pct = Math.max(2, Math.min(80, state.Iout_ripple_max_pct ?? 30));
+  const Iout_ripple_max_A = (Iout_ripple_max_pct / 100) * Iout_ripple_ref_A;
+  const Iout_ripple_ok = deltaIout_net_A <= Iout_ripple_max_A * 1.01;
+
+  // CC/CV Charger Operating Curve across [Vout_min_V .. Vout_max_V]
+  const chargerCurve: DcDcResults['chargerCurve'] = [];
+  if (isBatteryCharger) {
+    const vPoints = [
+      Vout_min_V,
+      Number((Vout_min_V + (Vout - Vout_min_V) * 0.5).toFixed(1)),
+      Vout,
+      Number((Vout + (Vout_max_V - Vout) * 0.5).toFixed(1)),
+      Vout_max_V,
+    ];
+    for (const vp of vPoints) {
+      const iPt = Math.min(Iout_chg_max_A, Pout / Math.max(5, vp));
+      const pPt = iPt * vp;
+      const dPt = isLLC
+        ? Deff_nom
+        : Math.min(0.98, isCDR ? (2 * n * vp) / Vin : (n * vp) / Vin);
+      const mPt = ((isCDR ? 2 * n : n) * vp) / Math.max(10, isHalfBridge ? Vin * 0.5 : Vin);
+      const fPt_kHz = isLLC
+        ? Number((fr_kHz / Math.max(0.45, Math.min(2.2, mPt))).toFixed(1))
+        : state.fsw_kHz;
+      chargerCurve.push({
+        vout_V: vp,
+        iout_A: Number(iPt.toFixed(2)),
+        pout_W: Number(pPt.toFixed(0)),
+        deff: Number(dPt.toFixed(3)),
+        fsw_kHz: fPt_kHz,
+        phase: vp <= Vout + 0.05 ? 'CC' : 'CP/CV',
+      });
+    }
+  }
   const Vrip_budget_V = Math.max(1e-3, Vout_ripple_max_mVpp * 1e-3);
   const Co_min_for_ripple_uF = Number(
     Math.max(1, (deltaIout_net_A / (8 * fRipple_Hz * (Vrip_budget_V * 0.45))) * 1e6).toFixed(1)
@@ -1060,7 +1181,12 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
   const le_m = core.le_mm * 1e-3;
   const Ve_m3 = core.Ve_mm3 * 1e-9;
 
-  const voltSec = V_bridge * (Deff_nom * Tsw * 0.5);
+  const voltSecNom = V_bridge * (Deff_nom * Tsw * 0.5);
+  const voltSec = isBatteryCharger
+    ? isLLC
+      ? Math.max(voltSecNom, voltSecNom * (Vout_max_V / Math.max(1, Vout)))
+      : Math.max(voltSecNom, Vout_max_V * n * (isCDR ? 2 : 1) * Tsw * 0.5)
+    : voltSecNom;
   const voltSec_applied_Vus = voltSec * 1e6;
   const voltSec_max_Vus = Np_actual * Ae_m2 * (2 * material.Bsat_100C_T) * 1e6;
   const deltaB_T = voltSec / (Np_actual * Ae_m2);
@@ -2959,9 +3085,23 @@ inline void DcDc_Control_ISR(float v_out_adc, float i_pri_adc) {
     Vout_ripple_max_pct,
     Vout_ripple_max_mVpp,
     Vout_ripple_ok,
+    Iout_ripple_pct,
+    Iout_ripple_max_pct,
+    Iout_ripple_max_A,
+    Iout_ripple_ok,
     Co_min_for_ripple_uF,
     ESR_max_for_ripple_mOhm,
     ICo_rms_A,
+    isBatteryCharger,
+    Vout_min_V,
+    Vout_max_V,
+    Iout_chg_max_A,
+    Deff_min,
+    M_req_min,
+    M_buck_fn24,
+    llcMinGainReachable,
+    chargerVoutMaxRegulates,
+    chargerCurve,
     Np_actual,
     Ns_actual,
     Bpk_mT,

@@ -290,7 +290,7 @@ export function extractCircuitInductors(
     I_pk_A: Iout_choke_pk,
     deltaI_pp_A: dcdcRes.isLLC ? Math.max(1.0, Iout_choke_dc * 0.12) : deltaI_choke,
     f_ripple_kHz: dcdcRes.fRipple_out_kHz / Math.max(1, dcdcRes.nPhases),
-    V_applied_V: dcdcRes.isLLC ? 4 : Math.max(12, dcdcRes.Vsec_ideal_pk_V - dcdcState.Vout_V),
+    V_applied_V: dcdcRes.isLLC ? 4 : Math.max(12, dcdcRes.Vsec_ideal_pk_V - (dcdcRes.isBatteryCharger ? dcdcRes.Vout_min_V : dcdcState.Vout_V)),
     Tamb_C: dcdcState.Tamb_C,
     syncFieldL: { domain: 'dcdc', key: 'Lo_uH' },
     description: dcdcRes.isLLC
@@ -1470,6 +1470,9 @@ export function extractCircuitCapacitors(
 
   // DC-DC Stage Capacitors
   const Tamb = dcdcState.Tamb_C;
+  const voutMaxOp = dcdcState.isBatteryCharger
+    ? Math.max(dcdcState.Vout_V, dcdcState.Vout_max_V ?? dcdcState.Vout_V * 1.18)
+    : dcdcState.Vout_V;
   const rippleTargetPct = dcdcState.Vout_ripple_max_pct ?? 1.0;
   const coMinRip = dcdcRes.Co_min_for_ripple_uF ?? dcdcState.Co_uF * 0.5;
   const esrMaxRip = dcdcRes.ESR_max_for_ripple_mOhm;
@@ -1487,14 +1490,14 @@ export function extractCircuitCapacitors(
     minRequiredC_uF: Math.ceil(coMinRip),
     maxEsr_mOhm: esrMaxRip,
     cSizingNote: `ΔV_out ≤ ${rippleTargetPct.toFixed(2)}% (${(dcdcState.Vout_V * rippleTargetPct * 0.01).toFixed(2)} Vpp) · Min C=${coMinRip.toFixed(0)} µF${esrMaxRip !== undefined ? ` · Max ESR=${esrMaxRip.toFixed(1)} mΩ` : ''}`,
-    V_op_pk_V: dcdcState.Vout_V * 1.05,
-    V_min_rated_V: Math.ceil((dcdcState.Vout_V * 1.05) / 0.78),
+    V_op_pk_V: voutMaxOp * 1.05,
+    V_min_rated_V: Math.ceil((voutMaxOp * 1.05) / 0.78),
     I_lf_rms_A: 0,
     I_hf_rms_A: dcdcRes.ICo_rms_A,
     I_total_rms_A: dcdcRes.ICo_rms_A,
     f_sw_kHz: dcdcRes.fRipple_out_kHz,
     Tamb_C: Tamb,
-    recommendedDielectrics: dcdcState.Vout_V > 120 ? ['mkp-dc-link', 'hv-elec'] : ['polymer-hybrid', 'low-z-elec', 'mlcc-x7r'],
+    recommendedDielectrics: voutMaxOp > 120 ? ['mkp-dc-link', 'hv-elec'] : ['polymer-hybrid', 'low-z-elec', 'mlcc-x7r'],
     syncTarget: { domain: 'dcdc', cKey: 'Co_uF', esrKey: 'ESR_Co_mOhm', scaleFactorToState: 1 },
     description: 'Absorbs secondary inductor ripple current (PSFB) or pulsed rectifier current (LLC) to meet ΔV_out spec.',
   };
@@ -2147,7 +2150,9 @@ export function getDefaultHybridCapBank(
     if (dcdcState?.coutBank && dcdcState.coutBank.branches.length > 0) {
       return dcdcState.coutBank;
     }
-    const vout = dcdcState?.Vout_V ?? 48;
+    const vout = dcdcState?.isBatteryCharger
+      ? Math.max(dcdcState.Vout_V, dcdcState.Vout_max_V ?? dcdcState.Vout_V * 1.18)
+      : dcdcState?.Vout_V ?? 48;
     const targetCo = Math.max(20, dcdcState?.Co_uF ?? 440);
     const targetEsr = Math.max(1.5, dcdcState?.ESR_Co_mOhm ?? 7.5);
     if (vout > 75) {

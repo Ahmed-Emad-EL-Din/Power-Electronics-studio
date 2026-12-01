@@ -575,6 +575,10 @@ export interface DcDcDesignState {
   Vin_nom_V: number;
   Vin_max_V: number;
   Vout_V: number;
+  isBatteryCharger?: boolean; // Enables CC/CV battery charger range [Vout_min_V .. Vout_max_V]
+  Vout_min_V?: number;        // Minimum battery voltage in CC pre-charge / bulk phase (V)
+  Vout_max_V?: number;        // Maximum battery CV charge termination voltage (V)
+  Iout_max_A?: number;        // Optional CC charge current cap (A); defaults to Pout_W / Vout_V
   Pout_W: number;
   fsw_kHz: number;
   Tamb_C: number;
@@ -588,6 +592,7 @@ export interface DcDcDesignState {
   Co_uF: number;          // Output filter capacitor C_o (µF)
   ESR_Co_mOhm: number;    // Output capacitor ESR (mΩ)
   Vout_ripple_max_pct?: number; // Target peak-to-peak output voltage ripple limit (% of Vout)
+  Iout_ripple_max_pct?: number; // Target peak-to-peak output inductor ripple current limit (% of Iout)
   cinBank?: HybridCapBankConfig;  // Realistic multi-branch primary DC input capacitor bank
   coutBank?: HybridCapBankConfig; // Realistic multi-branch secondary output capacitor bank
   deadTime_ns: number;    // Primary bridge dead-time (ns)

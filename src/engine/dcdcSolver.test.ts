@@ -2878,3 +2878,155 @@ test('Passive & EMI capacitor auto-solve, lock preservation, series scaling, and
   assert.equal(healedCout.status, 'ok', `Expected healed hybrid bank ok, got ${healedCout.statusReason}`);
 });
 
+test('Output current ripple limit (Iout_ripple_max_pct) & Battery Charger CC/CV wide-Vout solver, auto-optimizer, alerts, AI tools, and project round-trip', () => {
+  const acState = ACDC_PRESETS[0].state;
+  const acRes = solveAcDcDesign(acState);
+
+  // 1. All 4 baseline DCDC_PRESETS pass default 30% Iout ripple limit
+  for (let i = 0; i < DCDC_PRESETS.length; i++) {
+    const p = DCDC_PRESETS[i];
+    const r = solveDcDcDesign(p.state);
+    assert.equal(r.Iout_ripple_ok, true, `Preset #${i} (${p.title}) should pass default Iout ripple limit`);
+    assert.ok(r.Iout_ripple_pct > 0 && r.Iout_ripple_pct <= 30.5, `Unexpected Iout_ripple_pct=${r.Iout_ripple_pct}`);
+  }
+
+  // 2. Tightening Iout_ripple_max_pct = 8% triggers dcdc-iout-ripple-exceeded with 1-click Lo_uH fix
+  const tightIripState: DcDcDesignState = {
+    ...DCDC_PRESETS[0].state,
+    Iout_ripple_max_pct: 8,
+  };
+  const tightIripRes = solveDcDcDesign(tightIripState);
+  assert.equal(tightIripRes.Iout_ripple_ok, false, 'Expected Iout_ripple_ok=false at 8% limit');
+
+  const tightAlerts = evaluateDesignAlerts({
+    dcdcState: tightIripState,
+    dcdcRes: tightIripRes,
+    acdcState: acState,
+    acdcRes: acRes,
+  });
+  const iRipAlert = tightAlerts.all.find((a) => a.id === 'dcdc-iout-ripple-exceeded');
+  assert.ok(iRipAlert && iRipAlert.fixes && iRipAlert.fixes.length > 0, 'Expected dcdc-iout-ripple-exceeded with guided fix');
+  const loFix = iRipAlert.fixes!.find((f) => typeof f.dcdcPatch?.Lo_uH === 'number');
+  assert.ok(loFix, 'Expected Lo_uH increase fix');
+
+  const fixedIripState = { ...tightIripState, ...loFix!.dcdcPatch };
+  assert.equal(solveDcDcDesign(fixedIripState).Iout_ripple_ok, true, '1-click Lo_uH fix must restore Iout_ripple_ok');
+
+  // 3. Auto-optimizer respects locked Iout_ripple_max_pct and sizes Lo_uH upward, while preserving locked Lo_uH
+  const optIrip = optimizeDcDcUnlocked(
+    DCDC_PRESETS[0].state,
+    { ...DCDC_PRESETS[0].state, Iout_ripple_max_pct: 12 },
+    'Iout_ripple_max_pct',
+    { ...DCDC_DEFAULT_LOCKS, Iout_ripple_max_pct: true, Lo_uH: false }
+  );
+  assert.equal(optIrip.nextState.Iout_ripple_max_pct, 12);
+  assert.ok(optIrip.nextState.Lo_uH > DCDC_PRESETS[0].state.Lo_uH, 'Auto-optimizer must increase Lo_uH for tighter Iout_ripple_max_pct');
+  assert.equal(solveDcDcDesign(optIrip.nextState).Iout_ripple_ok, true, 'Auto-optimized Lo_uH must satisfy Iout_ripple_ok');
+
+  const lockedLoOpt = optimizeDcDcUnlocked(
+    DCDC_PRESETS[0].state,
+    { ...DCDC_PRESETS[0].state, Iout_ripple_max_pct: 12 },
+    'Iout_ripple_max_pct',
+    { ...DCDC_DEFAULT_LOCKS, Iout_ripple_max_pct: true, Lo_uH: true }
+  );
+  assert.equal(lockedLoOpt.nextState.Lo_uH, DCDC_PRESETS[0].state.Lo_uH, 'Locked Lo_uH must never be overwritten');
+
+  // 4. Battery Charger mode on PSFB (48V nom, 36..58.4V, 80A max)
+  const chgPsfbSeed: DcDcDesignState = {
+    ...DCDC_PRESETS[0].state,
+    isBatteryCharger: true,
+    Vout_min_V: 36,
+    Vout_max_V: 58.4,
+    Iout_max_A: 80,
+  };
+  const chgPsfbRes = solveDcDcDesign(chgPsfbSeed);
+  assert.equal(chgPsfbRes.isBatteryCharger, true);
+  assert.equal(chgPsfbRes.chargerCurve.length, 5);
+  assert.ok(chgPsfbRes.Deff_max > chgPsfbRes.Deff_min, 'Charger Deff_max at Vout_max must exceed Deff_min at Vout_min');
+  assert.equal(chgPsfbRes.chargerVoutMaxRegulates, false, 'Fixed 6:1 turns ratio should run out of duty headroom at 58.4V / Vin_min');
+
+  const chgAlerts = evaluateDesignAlerts({
+    dcdcState: chgPsfbSeed,
+    dcdcRes: chgPsfbRes,
+    acdcState: acState,
+    acdcRes: acRes,
+  });
+  const vMaxAlert = chgAlerts.all.find((a) => a.id === 'dcdc-charger-vout-max-headroom');
+  assert.ok(vMaxAlert && vMaxAlert.fixes && vMaxAlert.fixes.length > 0, 'Expected dcdc-charger-vout-max-headroom alert');
+
+  // Auto-optimizer adjusts PSFB turnsRatio_n, Lo_uH, secDeviceId & Co_uF for full 36..58.4V charger window
+  const chgPsfbOpt = optimizeDcDcUnlocked(
+    DCDC_PRESETS[0].state,
+    chgPsfbSeed,
+    'isBatteryCharger',
+    { ...DCDC_DEFAULT_LOCKS }
+  );
+  const chgPsfbOptRes = solveDcDcDesign(chgPsfbOpt.nextState);
+  assert.equal(chgPsfbOptRes.chargerVoutMaxRegulates, true, 'Auto-optimized PSFB charger must regulate up to Vout_max_V');
+  assert.equal(chgPsfbOptRes.Iout_ripple_ok, true);
+
+  // Verify dcdc-out-cap rated voltage uses Vout_max_V (58.4V) rather than nominal 48V
+  const chgCaps = extractCircuitCapacitors('dcdc', chgPsfbOpt.nextState, chgPsfbOptRes, acState, acRes);
+  const chgCoutReq = chgCaps.find((c) => c.id === 'dcdc-out-cap')!;
+  assert.ok(chgCoutReq.V_op_pk_V >= 58.4 * 1.04, `Expected V_op_pk_V >= 60.7V, got ${chgCoutReq.V_op_pk_V}`);
+
+  // 5. Battery Charger mode on LLC (DCDC_PRESETS[3], 34..58.4V)
+  const llcBase = DCDC_PRESETS[3].state;
+  const chgLlcSeed: DcDcDesignState = {
+    ...llcBase,
+    isBatteryCharger: true,
+    Vout_min_V: 34,
+    Vout_max_V: 58.4,
+    Iout_max_A: 75,
+  };
+  const chgLlcOpt = optimizeDcDcUnlocked(
+    llcBase,
+    chgLlcSeed,
+    'isBatteryCharger',
+    { ...DCDC_DEFAULT_LOCKS }
+  );
+  const chgLlcRes = solveDcDcDesign(chgLlcOpt.nextState);
+  assert.equal(chgLlcRes.chargerVoutMaxRegulates, true, 'Auto-optimized LLC charger must regulate at Vout_max_V');
+  assert.equal(chgLlcRes.llcMinGainReachable, true, 'Auto-optimized LLC charger must buck down to Vout_min_V');
+
+  // 6. AI Tool Registry & Project Storage round-trip preserve all new fields
+  const aiSession = createAiToolSession({ dcdcState: DCDC_PRESETS[0].state, acdcState: acState });
+  const patchRes = aiSession.executeTool('simulate_dcdc_patch', {
+    patch: {
+      isBatteryCharger: true,
+      Vout_min_V: 36,
+      Vout_max_V: 58.4,
+      Iout_max_A: 80,
+      Iout_ripple_max_pct: 18,
+    },
+    commit: true,
+  }) as { committed: boolean; isBatteryCharger: boolean; Vout_max_V: number };
+  assert.equal(patchRes.committed, true);
+  assert.equal(patchRes.isBatteryCharger, true);
+  assert.equal(patchRes.Vout_max_V, 58.4);
+
+  const proj = buildProjectFile('Charger Test', {
+    dcdcState: chgPsfbOpt.nextState,
+    acdcState: acState,
+    inductorConfigs: {},
+    capacitorConfigs: {},
+    systemLink: { outputMode: 'dcdc-only', linkBusVoltage: false, linkLoadPower: false, sharedMcu: true },
+  });
+  const parsed = parseImportedProjectJson(JSON.stringify(proj), {
+    dcdcState: DCDC_PRESETS[0].state,
+    acdcState: acState,
+    inductorConfigs: {},
+    capacitorConfigs: {},
+    systemLink: { outputMode: 'dcdc-only', linkBusVoltage: false, linkLoadPower: false, sharedMcu: true },
+  });
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.project.dcdcState.isBatteryCharger, true);
+    assert.equal(parsed.project.dcdcState.Vout_min_V, 36);
+    assert.equal(parsed.project.dcdcState.Vout_max_V, 58.4);
+    assert.equal(parsed.project.dcdcState.Iout_max_A, 80);
+    assert.equal(parsed.project.dcdcState.Iout_ripple_max_pct, chgPsfbOpt.nextState.Iout_ripple_max_pct);
+  }
+});
+
+

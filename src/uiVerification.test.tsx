@@ -821,4 +821,78 @@ describe('Power Electronics Studio — Automated UI, Button, Theme & Code-Splitt
     });
     host.remove();
   });
+
+  it('Exposes Battery Charger CC/CV controls and editable ΔIout max (%) ripple limit in DC-DC Workbench', async () => {
+    window.history.replaceState(null, '', '/');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(<App />);
+    });
+    await flushAsync(200);
+
+    // 1. Toggle Battery Charger (CC / CV Window) ON -> Vout,min / Vout,max / Ichg,max & envelope card appear
+    const chgToggle = host.querySelector('[data-testid="dcdc-battery-charger-toggle"]') as HTMLInputElement | null;
+    assert.ok(chgToggle, 'expected Battery Charger toggle checkbox');
+    assert.equal(host.querySelector('[data-testid="dcdc-vout-min-input"]'), null, 'Vout,min hidden until Battery Charger enabled');
+
+    await act(async () => {
+      chgToggle.click();
+    });
+    await flushAsync(120);
+
+    assert.ok(host.querySelector('[data-testid="dcdc-vout-min-input"]'), 'Vout,min input must appear when Battery Charger enabled');
+    assert.ok(host.querySelector('[data-testid="dcdc-vout-max-input"]'), 'Vout,max input must appear when Battery Charger enabled');
+    assert.ok(host.querySelector('[data-testid="dcdc-iout-max-input"]'), 'Ichg,max input must appear when Battery Charger enabled');
+    const envCard = host.querySelector('[data-testid="dcdc-charger-envelope-card"]');
+    assert.ok(envCard, 'Battery Charger CC/CV operating window table must render on schematic tab');
+
+    // 2. Expand Control, Gate Drive & Thermal and verify ΔIout max (%) + ΔIout Result live PASS/HIGH
+    const ctrlBtn = findButtonByText(host, 'Control, Gate Drive & Thermal');
+    assert.ok(ctrlBtn, 'expected Control, Gate Drive & Thermal section');
+    await act(async () => {
+      ctrlBtn.click();
+    });
+    await flushAsync(60);
+
+    const iRipInput = host.querySelector('[data-testid="dcdc-iout-ripple-limit-input"]') as HTMLInputElement | null;
+    const iRipRes = host.querySelector('[data-testid="dcdc-iout-ripple-result"]');
+    assert.ok(iRipInput && iRipRes, 'expected ΔIout max (%) input and ΔIout Result readout');
+    assert.ok(iRipRes.textContent?.includes('App'), `expected App unit in ΔIout Result, got ${iRipRes.textContent}`);
+
+    // Lock Lo so setting a tight 3% ΔIout max (%) triggers HIGH instead of auto-sizing Lo upward
+    const lockLoBtn = host.querySelector('button[aria-label="Lock Lo"]') as HTMLButtonElement | null;
+    assert.ok(lockLoBtn, 'expected Lock Lo button');
+    await act(async () => {
+      lockLoBtn.click();
+    });
+    await flushAsync(40);
+
+    const setInputValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setInputValue.call(iRipInput, '3');
+      iRipInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+      iRipInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await flushAsync(120);
+
+    const highBadge = iRipRes.parentElement?.textContent || '';
+    assert.ok(highBadge.includes('HIGH'), `expected HIGH badge at 3% ΔIout limit with locked Lo, got ${highBadge}`);
+
+    await act(async () => {
+      setInputValue.call(iRipInput, '25');
+      iRipInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+      iRipInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    await flushAsync(120);
+    const passBadge = iRipRes.parentElement?.textContent || '';
+    assert.ok(passBadge.includes('PASS'), `expected PASS badge at 25% ΔIout limit, got ${passBadge}`);
+
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+  });
 });
