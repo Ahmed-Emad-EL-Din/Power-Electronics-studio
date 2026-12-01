@@ -188,6 +188,8 @@ export interface DcDcResults {
   // Operating & Duty / Gain Metrics
   Iout_total_A: number;
   Iout_phase_A: number;
+  Ipri_pk_A: number;
+  V_cs_pk_V: number;
   Deff_nom: number;
   Dloss_nom: number;
   D_applied_nom: number;
@@ -253,6 +255,10 @@ export interface DcDcResults {
   deltaIout_net_A: number;
   rippleCancel_K: number;
   Vout_ripple_mVpp: number;
+  Vout_ripple_pct: number;
+  Vout_ripple_max_pct: number;
+  Vout_ripple_max_mVpp: number;
+  Vout_ripple_ok: boolean;
   ICo_rms_A: number;
 
   // Magnetics (iGSE + 1D Dowell + Core Saturation B-Im Analysis)
@@ -403,6 +409,15 @@ export interface DcDcResults {
   Zout_emi_pk_dBOhm: number;
   middlebrookMargin_dB: number;
   middlebrookStable: boolean;
+  reqBoost_deg: number;
+  isCurrentOrChargeMode: boolean;
+  ctrl_nyquist_ok: boolean;
+  ctrl_rc_clamped: boolean;
+  ctrl_comp_realizable_ok: boolean;
+  ctrl_recommended_fc_kHz: number;
+  ctrl_recommended_Rsense_mOhm: number;
+  ctrl_design_health: 'optimal' | 'warning' | 'unstable';
+  ctrl_design_summary: string;
   dspCode: string;
 
   // Interactive Curves
@@ -770,6 +785,10 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
   const fRipple_Hz = fRipple_out_kHz * 1e3;
   const Vout_ripple_mVpp =
     (deltaIout_net_A * (state.ESR_Co_mOhm * 1e-3) + deltaIout_net_A / (8 * fRipple_Hz * Co)) * 1e3;
+  const Vout_ripple_pct = (Vout_ripple_mVpp / Math.max(1, Vout * 1e3)) * 100;
+  const Vout_ripple_max_pct = Math.max(0.05, state.Vout_ripple_max_pct ?? 0.5);
+  const Vout_ripple_max_mVpp = (Vout_ripple_max_pct / 100) * Vout * 1e3;
+  const Vout_ripple_ok = Vout_ripple_mVpp <= Vout_ripple_max_mVpp * 1.005;
 
   // ============================================================================
   // FIX 1: SEPARATE LEADING-LEG vs LAGGING-LEG ZVS ENERGY, DEAD-TIME & RESIDUAL Vds
@@ -2464,6 +2483,73 @@ export function solveDcDcDesign(state: DcDcDesignState): DcDcResults {
   }
   const middlebrookStable = middlebrookMargin_dB >= 6.0;
 
+  // Early Control-Loop Design Health & Realizability Audit
+  const Ipri_pk_A = isLLC
+    ? Ipri_rms_A * Math.SQRT2
+    : Math.max(Ipri_rms_A * 1.15, Iout_phase_A * k_refl * 1.15);
+  const V_cs_pk_V = Ipri_pk_A * (state.Rsense_mOhm * 1e-3);
+  const maxSafeFc_kHz = isLLC ? state.fsw_kHz / 6 : state.fsw_kHz / 5;
+  const ctrl_nyquist_ok = state.fc_target_kHz <= maxSafeFc_kHz;
+  const ctrl_rc_clamped =
+    type2Architecture === 'ota' && !isTwoZeroComp
+      ? R2_ota_Ohm <= 1_050 || R2_ota_Ohm >= 460_000
+      : R2_Ohm <= 10_200 || R2_Ohm >= 214_000 || C1_e24_nF >= 47 || C2_e24_pF <= 15;
+  const vmc2p2zUnderBoosted = !isLLC && state.controlType === '2p2z' && reqBoost_deg > 72;
+  const csWeakOrSaturated = isCurrentOrChargeMode && (V_cs_pk_V < 0.12 || V_cs_pk_V > 2.2);
+  const ctrl_comp_realizable_ok = !ctrl_rc_clamped && !vmc2p2zUnderBoosted;
+  const ctrl_recommended_fc_kHz = Number(
+    Math.min(
+      state.fsw_kHz / (isLLC ? 12 : 11),
+      Math.max(
+        isLLC ? 4.0 : Math.max(4.5, f0_lc_kHz * 2.15),
+        Math.min(state.fc_target_kHz, maxSafeFc_kHz * 0.65)
+      )
+    ).toFixed(1)
+  );
+  const ctrl_recommended_Rsense_mOhm = Math.max(
+    5,
+    Math.min(250, Math.round((0.45 / Math.max(0.5, Ipri_pk_A)) * 1000))
+  );
+
+  let ctrl_design_health: 'optimal' | 'warning' | 'unstable' = 'optimal';
+  const ctrlIssues: string[] = [];
+  if (pm_actual_deg < 30 || pm_wc_min_deg < 20 || gm_actual_dB < 4 || (state.controlType === 'pcmc' && (!slopeStable || !slopeStable_wc || Qp_subharmonic > 2.0))) {
+    ctrl_design_health = 'unstable';
+  } else if (
+    pm_actual_deg < 45 ||
+    pm_wc_min_deg < 35 ||
+    gm_actual_dB < 6 ||
+    !ctrl_nyquist_ok ||
+    vmc2p2zUnderBoosted ||
+    csWeakOrSaturated ||
+    !middlebrookStable ||
+    (!isLLC && state.fc_target_kHz < Math.max(f0_lc_kHz * 1.45, f0_lc_kHz + 0.4))
+  ) {
+    ctrl_design_health = 'warning';
+  }
+  if (state.controlType === 'pcmc' && (!slopeStable || !slopeStable_wc || Qp_subharmonic > 1.8)) {
+    ctrlIssues.push(`PCMC slope Qp=${Qp_subharmonic_wc.toFixed(2)} (set mc ≥ ${mc_min_recommended.toFixed(2)})`);
+  }
+  if (vmc2p2zUnderBoosted) {
+    ctrlIssues.push(`2P2Z Type-II needs ${reqBoost_deg.toFixed(0)}° boost across 2nd-order LC pole f_0=${f0_lc_kHz.toFixed(1)} kHz — use Type-III or PCMC`);
+  }
+  if (!ctrl_nyquist_ok) {
+    ctrlIssues.push(`fc=${state.fc_target_kHz.toFixed(1)} kHz > fsw/${isLLC ? 6 : 5} (${maxSafeFc_kHz.toFixed(1)} kHz) Nyquist limit`);
+  }
+  if (csWeakOrSaturated) {
+    ctrlIssues.push(`Current-sense V_cs,pk=${V_cs_pk_V.toFixed(2)} V outside 0.12–2.2 V window (try Rsense≈${ctrl_recommended_Rsense_mOhm} mΩ)`);
+  }
+  if (pm_actual_deg < 45 || gm_actual_dB < 6) {
+    ctrlIssues.push(`Low margin PM=${pm_actual_deg.toFixed(0)}° / GM=${gm_actual_dB.toFixed(1)} dB`);
+  }
+  if (!middlebrookStable) {
+    ctrlIssues.push(`EMI Middlebrook ΔZ=${middlebrookMargin_dB.toFixed(1)} dB < 6 dB`);
+  }
+  const ctrl_design_summary =
+    ctrlIssues.length > 0
+      ? ctrlIssues.join(' · ')
+      : `Loop stable & realizable (PM=${pm_actual_deg.toFixed(0)}°, GM=${gm_actual_dB.toFixed(1)} dB, f_0=${f0_lc_kHz.toFixed(1)} kHz)`;
+
   // Sweep 1: PSFB Llk Window OR LLC Gain M(fn) Curve
   const evalPrimarySweep = (xVal: number) => {
     if (!isLLC) {
@@ -2799,6 +2885,8 @@ inline void DcDc_Control_ISR(float v_out_adc, float i_pri_adc) {
     isLLC,
     Iout_total_A,
     Iout_phase_A,
+    Ipri_pk_A: Number(Ipri_pk_A.toFixed(2)),
+    V_cs_pk_V: Number(V_cs_pk_V.toFixed(3)),
     Deff_nom,
     Dloss_nom,
     D_applied_nom,
@@ -2858,6 +2946,10 @@ inline void DcDc_Control_ISR(float v_out_adc, float i_pri_adc) {
     deltaIout_net_A,
     rippleCancel_K,
     Vout_ripple_mVpp,
+    Vout_ripple_pct,
+    Vout_ripple_max_pct,
+    Vout_ripple_max_mVpp,
+    Vout_ripple_ok,
     ICo_rms_A,
     Np_actual,
     Ns_actual,
@@ -2999,6 +3091,15 @@ inline void DcDc_Control_ISR(float v_out_adc, float i_pri_adc) {
     Zout_emi_pk_dBOhm,
     middlebrookMargin_dB,
     middlebrookStable,
+    reqBoost_deg: Number(reqBoost_deg.toFixed(1)),
+    isCurrentOrChargeMode,
+    ctrl_nyquist_ok,
+    ctrl_rc_clamped,
+    ctrl_comp_realizable_ok,
+    ctrl_recommended_fc_kHz,
+    ctrl_recommended_Rsense_mOhm,
+    ctrl_design_health,
+    ctrl_design_summary,
     dspCode,
     primarySweep,
     efficiencySweep,

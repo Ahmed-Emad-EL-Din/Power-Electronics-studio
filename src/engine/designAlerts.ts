@@ -565,6 +565,130 @@ export function evaluateDesignAlerts(params: {
     });
   }
 
+  // 1g-ii. Type-II (2P2Z) VMC Boost Deficit Across 2nd-Order LC Filter (LC Oscillation Risk)
+  if (!dcdcRes.isLLC && dcdcState.controlType === '2p2z' && dcdcRes.reqBoost_deg > 72) {
+    alerts.push({
+      id: 'dcdc-ctrl-2p2z-boost-limit',
+      severity: 'warning',
+      domain: 'dcdc',
+      domainLabel: 'DC-DC',
+      subTab: 'control',
+      subTabLabel: 'Control & DSP',
+      title: 'Type-II (2P2Z) VMC Lacks Boost Across 2nd-Order LC Pole',
+      metric: `Required boost ${dcdcRes.reqBoost_deg.toFixed(0)}° > 72° Type-II limit at f_0 = ${dcdcRes.f0_lc_kHz.toFixed(2)} kHz`,
+      actionHint: 'Use Type-III VMC (adds 2nd zero up to ~150° boost) or switch to Peak Current-Mode Control (PCMC).',
+      fixes: [
+        {
+          id: 'dcdc-ctrl-switch-type3',
+          label: 'Switch Control to Type-III VMC (Double-Zero Lead)',
+          impact: 'Provides full phase boost across the LC double pole f_0',
+          targetKind: 'dcdc',
+          dcdcPatch: { controlType: 'type-iii', pm_target_deg: 55 },
+        },
+        {
+          id: 'dcdc-ctrl-switch-pcmc',
+          label: 'Switch Control to PCMC + Type-II (Recommended)',
+          impact: 'Eliminates 2nd-order LC resonance via inner current loop',
+          targetKind: 'dcdc',
+          dcdcPatch: {
+            controlType: 'pcmc',
+            slopeFactor_mc: Math.max(1.75, Number(dcdcRes.mc_min_recommended.toFixed(2))),
+            pm_target_deg: 55,
+          },
+        },
+      ],
+    });
+  }
+
+  // 1g-iii. Crossover Exceeds Switching Nyquist / Ripple Rejection Limit
+  if (!dcdcRes.ctrl_nyquist_ok) {
+    const safeLimit = Number((dcdcState.fsw_kHz / (dcdcRes.isLLC ? 6 : 5)).toFixed(1));
+    alerts.push({
+      id: 'dcdc-ctrl-nyquist-fc',
+      severity: dcdcState.fc_target_kHz > dcdcState.fsw_kHz / 3.5 ? 'danger' : 'warning',
+      domain: 'dcdc',
+      domainLabel: 'DC-DC',
+      subTab: 'control',
+      subTabLabel: 'Control & DSP',
+      title: 'Crossover f_c Exceeds Switching Nyquist / Ripple Attenuation Bound',
+      metric: `f_c = ${dcdcState.fc_target_kHz.toFixed(1)} kHz > ${safeLimit.toFixed(1)} kHz (f_sw/${dcdcRes.isLLC ? 6 : 5})`,
+      actionHint: `Reduce crossover bandwidth f_c ≤ ${safeLimit.toFixed(1)} kHz to prevent switching-ripple injection & closed-loop oscillation.`,
+      fixes: [
+        {
+          id: 'dcdc-ctrl-nyquist-fix',
+          label: `Set Safe Crossover f_c = ${dcdcRes.ctrl_recommended_fc_kHz.toFixed(1)} kHz`,
+          impact: 'Restores ≥14 dB switching-ripple attenuation and Nyquist phase margin',
+          targetKind: 'dcdc',
+          dcdcPatch: { fc_target_kHz: dcdcRes.ctrl_recommended_fc_kHz },
+        },
+      ],
+    });
+  }
+
+  // 1g-iv. Current-Mode Inner Loop Sense Voltage (V_cs,pk) SNR / Saturation Check
+  if (
+    (dcdcState.controlType === 'pcmc' ||
+      dcdcState.controlType === 'charge-control' ||
+      dcdcState.controlType === 'mpc') &&
+    (dcdcRes.V_cs_pk_V < 0.12 || dcdcRes.V_cs_pk_V > 2.2)
+  ) {
+    const tooSmall = dcdcRes.V_cs_pk_V < 0.12;
+    alerts.push({
+      id: 'dcdc-ctrl-cs-headroom',
+      severity: 'warning',
+      domain: 'dcdc',
+      domainLabel: 'DC-DC',
+      subTab: 'control',
+      subTabLabel: 'Control & DSP',
+      title: tooSmall
+        ? 'Current-Sense Signal V_cs,pk Too Low (Noise / Chatter Risk)'
+        : 'Current-Sense Signal V_cs,pk Too High (EA Headroom / Loss Risk)',
+      metric: `V_cs,pk = ${dcdcRes.V_cs_pk_V.toFixed(2)} V (I_pri,pk = ${dcdcRes.Ipri_pk_A.toFixed(1)} A × ${dcdcState.Rsense_mOhm} mΩ)`,
+      actionHint: `Target V_cs,pk in 0.15–1.5 V by setting Rsense ≈ ${dcdcRes.ctrl_recommended_Rsense_mOhm} mΩ.`,
+      fixes: [
+        {
+          id: 'dcdc-ctrl-rsense-fix',
+          label: `Set R_sense = ${dcdcRes.ctrl_recommended_Rsense_mOhm} mΩ (V_cs,pk ≈ 0.45 V)`,
+          impact: 'Optimizes inner current-loop SNR & compensator dynamic range',
+          targetKind: 'dcdc',
+          dcdcPatch: { Rsense_mOhm: dcdcRes.ctrl_recommended_Rsense_mOhm },
+        },
+      ],
+    });
+  }
+
+  // 1g-v. Output Capacitor ESR Zero Interference With Gain Margin
+  if (!dcdcRes.isLLC && dcdcRes.f_esr_kHz < dcdcState.fc_target_kHz && dcdcRes.gm_actual_dB < 5.5) {
+    const fcBelowEsr = Number(Math.max(fcFloor, Math.min(dcdcState.fc_target_kHz * 0.7, dcdcRes.f_esr_kHz * 0.8)).toFixed(1));
+    alerts.push({
+      id: 'dcdc-ctrl-esr-zero-conflict',
+      severity: 'warning',
+      domain: 'dcdc',
+      domainLabel: 'DC-DC',
+      subTab: 'control',
+      subTabLabel: 'Control & DSP',
+      title: 'Output Cap ESR Zero f_z,esr Below Crossover (Low Gain Margin)',
+      metric: `f_z,esr = ${dcdcRes.f_esr_kHz.toFixed(1)} kHz < f_c = ${dcdcState.fc_target_kHz.toFixed(1)} kHz · GM = ${dcdcRes.gm_actual_dB.toFixed(1)} dB`,
+      actionHint: 'Lower ESR_Co (parallel polymer/MLCC caps) to push f_z,esr above f_c, or reduce f_c.',
+      fixes: [
+        {
+          id: 'dcdc-ctrl-esr-fix',
+          label: `Lower ESR_Co to ${Math.max(0.5, Number((dcdcState.ESR_Co_mOhm * 0.35).toFixed(1)))} mΩ`,
+          impact: 'Pushes f_z,esr above crossover to restore high-frequency gain margin',
+          targetKind: 'dcdc',
+          dcdcPatch: { ESR_Co_mOhm: Math.max(0.5, Number((dcdcState.ESR_Co_mOhm * 0.35).toFixed(1))) },
+        },
+        {
+          id: 'dcdc-ctrl-esr-fc-fix',
+          label: `Reduce Crossover f_c → ${fcBelowEsr} kHz`,
+          impact: 'Moves crossover safely below f_z,esr',
+          targetKind: 'dcdc',
+          dcdcPatch: { fc_target_kHz: fcBelowEsr },
+        },
+      ],
+    });
+  }
+
   // 1h. Middlebrook Input EMI Impedance Interaction
   if (!dcdcRes.middlebrookStable) {
     const fcNext = Math.max(fcFloor, Number((dcdcState.fc_target_kHz * 0.5).toFixed(1)));
@@ -704,17 +828,49 @@ export function evaluateDesignAlerts(params: {
         title: 'Output C_o / ESR Out of Sync Between BOM & Control Loop',
         metric: `BOM ${sol.bank_C_uF.toFixed(0)}µF / ${sol.bank_ESR_mOhm.toFixed(2)}mΩ vs Loop ${dcdcState.Co_uF}µF / ${dcdcState.ESR_Co_mOhm}mΩ`,
         actionHint: 'Sync solved physical C_o capacitance & ESR into control-loop f_z,esr and ripple equations.',
-        fixes: [
-          {
-            id: 'dcdc-sync-co-esr',
-            label: `Sync C_o = ${syncedCo} µF & ESR = ${syncedEsr} mΩ to Control Loop`,
-            impact: 'Eliminates f_z,esr and output ripple discrepancies across BOM & Bode analysis',
-            targetKind: 'dcdc',
-            dcdcPatch: { Co_uF: syncedCo, ESR_Co_mOhm: syncedEsr },
-          },
-        ],
-      });
+      fixes: [
+        {
+          id: 'dcdc-sync-co-esr',
+          label: `Sync C_o = ${syncedCo} µF & ESR = ${syncedEsr} mΩ to Control Loop`,
+          impact: 'Eliminates f_z,esr and output ripple discrepancies across BOM & Bode analysis',
+          targetKind: 'dcdc',
+          dcdcPatch: { Co_uF: syncedCo, ESR_Co_mOhm: syncedEsr },
+        },
+      ],
+    });
     }
+  }
+
+  // 1k. Output Voltage Ripple Limit Check
+  if (!dcdcRes.Vout_ripple_ok) {
+    const limit_mVpp = dcdcRes.Vout_ripple_max_mVpp;
+    const limit_pct = dcdcRes.Vout_ripple_max_pct;
+    const fRip_Hz = dcdcRes.fRipple_out_kHz * 1e3;
+    const targetEsr_mOhm = Number(
+      Math.max(0.3, Math.min(dcdcState.ESR_Co_mOhm, (0.45 * limit_mVpp) / Math.max(0.2, dcdcRes.deltaIout_net_A))).toFixed(2)
+    );
+    const vCapBudget_V = Math.max(0.004, limit_mVpp * 1e-3 - dcdcRes.deltaIout_net_A * (targetEsr_mOhm * 1e-3));
+    const reqCo_uF = Math.min(20000, Math.ceil(((dcdcRes.deltaIout_net_A / (8 * fRip_Hz * vCapBudget_V)) * 1e6) / 20) * 20);
+    alerts.push({
+      id: 'dcdc-vout-ripple-exceeded',
+      severity: dcdcRes.Vout_ripple_mVpp > limit_mVpp * 1.5 ? 'danger' : 'warning',
+      domain: 'dcdc',
+      domainLabel: 'DC-DC',
+      subTab: 'capacitors',
+      subTabLabel: 'All Capacitors',
+      title: 'Output Voltage Ripple Exceeds Target Limit',
+      metric: `ΔV_out = ${dcdcRes.Vout_ripple_mVpp.toFixed(1)} mVpp (${dcdcRes.Vout_ripple_pct.toFixed(2)}%) > ${limit_mVpp.toFixed(1)} mVpp (${limit_pct.toFixed(2)}%)`,
+      actionHint: 'Increase Cout, lower ESR_Co (parallel polymer/MLCC caps), or increase output inductance Lo.',
+      fixes: [
+        {
+          id: 'dcdc-ripple-cap-fix',
+          label: `Size Output Filter: Co = ${reqCo_uF} µF, ESR = ${targetEsr_mOhm} mΩ`,
+          impact: `Reduces ΔV_out below ${limit_mVpp.toFixed(0)} mVpp (${limit_pct.toFixed(2)}%) limit`,
+          targetKind: 'dcdc',
+          dcdcPatch: { Co_uF: Math.max(dcdcState.Co_uF, reqCo_uF), ESR_Co_mOhm: targetEsr_mOhm },
+        },
+      ],
+    });
   }
 
   // ==========================================================================

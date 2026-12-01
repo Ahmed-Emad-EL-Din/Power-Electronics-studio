@@ -523,8 +523,16 @@ export function generateDcDcLtspiceAsc(
     asc.flag(2016, Y_OUT_RAIL, 'sec_ct');
     const lout = asc.placeHorizontalInd(2112, Y_OUT_RAIL, 'L_OUT', `${state.Lo_uH.toFixed(2)}u`, 'Rser=1.5m');
     asc.wirePath([[2016, Y_OUT_RAIL], lout.left]);
-    asc.wirePath([lout.right, [2464, Y_OUT_RAIL]]);
-    asc.flag(2288, Y_OUT_RAIL, 'v_out');
+    if (res.isLLC) {
+      asc.wirePath([lout.right, [2464, Y_OUT_RAIL]]);
+      asc.flag(2288, Y_OUT_RAIL, 'v_out');
+    } else {
+      const rSns = asc.placeHorizontalRes(2368, Y_OUT_RAIL, 'R_IOUT_SNS', '1m');
+      asc.wirePath([lout.right, rSns.left]);
+      asc.flag(2288, Y_OUT_RAIL, 'v_out_l');
+      asc.wirePath([rSns.right, [2464, Y_OUT_RAIL]]);
+      asc.flag(2464, Y_OUT_RAIL, 'v_out');
+    }
   } else if (state.txType === 'current-doubler') {
     asc.flag(1712, 240, 'sec_p');
     asc.flag(1712, 416, 'sec_n');
@@ -551,9 +559,18 @@ export function generateDcDcLtspiceAsc(
     const lo2 = asc.placeHorizontalInd(2048, 416, 'L_OUT2', `${state.Lo_uH.toFixed(2)}u`, 'Rser=1.5m');
     asc.wirePath([[1824, 240], lo1.left]);
     asc.wirePath([[1824, 416], lo2.left]);
-    asc.wirePath([lo1.right, [2272, Y_OUT_RAIL], [2464, Y_OUT_RAIL]]);
-    asc.wirePath([lo2.right, [2272, 416], [2272, Y_OUT_RAIL]]);
-    asc.flag(2352, Y_OUT_RAIL, 'v_out');
+    if (res.isLLC) {
+      asc.wirePath([lo1.right, [2272, Y_OUT_RAIL], [2464, Y_OUT_RAIL]]);
+      asc.wirePath([lo2.right, [2272, 416], [2272, Y_OUT_RAIL]]);
+      asc.flag(2352, Y_OUT_RAIL, 'v_out');
+    } else {
+      const rSns = asc.placeHorizontalRes(2368, Y_OUT_RAIL, 'R_IOUT_SNS', '1m');
+      asc.wirePath([lo1.right, [2272, Y_OUT_RAIL], rSns.left]);
+      asc.wirePath([lo2.right, [2272, 416], [2272, Y_OUT_RAIL]]);
+      asc.flag(2320, Y_OUT_RAIL, 'v_out_l');
+      asc.wirePath([rSns.right, [2464, Y_OUT_RAIL]]);
+      asc.flag(2464, Y_OUT_RAIL, 'v_out');
+    }
   } else {
     // Full-bridge rectifier: legs separated by 224px horizontally, 160px vertically
     const X_REC_1 = 1792;
@@ -605,8 +622,16 @@ export function generateDcDcLtspiceAsc(
 
     const lout = asc.placeHorizontalInd(2144, Y_OUT_RAIL, 'L_OUT', `${state.Lo_uH.toFixed(2)}u`, 'Rser=1.5m');
     asc.wirePath([[2112, Y_OUT_RAIL], lout.left]);
-    asc.wirePath([lout.right, [2464, Y_OUT_RAIL]]);
-    asc.flag(2320, Y_OUT_RAIL, 'v_out');
+    if (res.isLLC) {
+      asc.wirePath([lout.right, [2464, Y_OUT_RAIL]]);
+      asc.flag(2320, Y_OUT_RAIL, 'v_out');
+    } else {
+      const rSns = asc.placeHorizontalRes(2368, Y_OUT_RAIL, 'R_IOUT_SNS', '1m');
+      asc.wirePath([lout.right, rSns.left]);
+      asc.flag(2304, Y_OUT_RAIL, 'v_out_l');
+      asc.wirePath([rSns.right, [2464, Y_OUT_RAIL]]);
+      asc.flag(2464, Y_OUT_RAIL, 'v_out');
+    }
   }
 
   // Secondary RC Snubber & Optional Secondary Coil RCD Clamp
@@ -737,12 +762,28 @@ export function generateDcDcLtspiceAsc(
       asc.wirePath([vg4.neg, [544, 1088]]);
       asc.gnd(544, 1088);
     } else {
+      const isCurrentMode = state.controlType !== '2p2z' && state.controlType !== 'type-iii';
+      const nPhases = state.topology === 'psfb-2ph' ? 2 : 1;
+      const isCdr = state.txType === 'current-doubler';
+      const loEffH = Math.max(0.5e-6, (state.Lo_uH * 1e-6) / (nPhases * (isCdr ? 2 : 1)));
+      const nTurns = Math.max(0.2, res.Np_actual / Math.max(1, res.Ns_actual));
+      const vRectDrive = Math.max(10, state.Vin_nom_V / nTurns);
+      const fCiHz = Math.min(fswHz * 0.35, Math.max(5e3, fswHz * 0.25));
+      const kiInner = (2 * Math.PI * fCiHz * loEffH) / vRectDrive;
+      const kRefl = isCdr ? 1 / (2 * nTurns) : 1 / nTurns;
+      const rSenseEff = Math.max(0.005, (state.Rsense_mOhm * 1e-3) / kRefl);
+      const gCs = 1 / rSenseEff;
+      const iOutNom = state.Pout_W / Math.max(1, state.Vout_V);
+      const dCmdExpr = isCurrentMode
+        ? `V=limit({D_INIT}+${kiInner.toFixed(5)}*((V(comp_node)-{D_INIT}*4.0)*${gCs.toFixed(3)}+${iOutNom.toFixed(2)}-(V(v_out_l)-V(v_out))*1000.0),0.08,0.92)`
+        : 'V=limit(V(comp_node)*0.25,0.08,0.92)';
+
       const bdcmd = asc.placeVerticalSource(
         'bv',
         336,
         864,
         'B_DCMD',
-        'V=limit((V(comp_node)+(V(ref_node)-V(fb_node)))*0.25,0.08,0.92)'
+        dCmdExpr
       );
       asc.flag(336, 848, 'd_cmd_dc');
       asc.wirePath([[336, 848], bdcmd.pos]);
@@ -868,6 +909,8 @@ export function generateDcDcLtspiceAsc(
   // ZONE 5B: COMPENSATOR & FEEDBACK SUBCIRCUIT (SPACIOUS GRID, ZERO CLASH)
   // --------------------------------------------------------------------------
   const isOta = !res.isTwoZeroComp && res.type2Architecture === 'ota';
+  const isPureVmc = !res.isLLC && (state.controlType === '2p2z' || state.controlType === 'type-iii');
+  const vmcScale = isPureVmc ? 0.25 : 1.0;
   if (isOta) {
     asc.flag(1040, 768, 'v_out');
     const rTop = asc.placeVerticalRes(1040, 816, 'R_FB_TOP', `${res.R1_ota_kOhm.toFixed(2)}k`);
@@ -884,30 +927,40 @@ export function generateDcDcLtspiceAsc(
     asc.gnd(vref.neg[0], vref.neg[1]);
 
     const gmS = (res.ota_gm_mS * 1e-3).toFixed(5);
-    const bOta = asc.placeVerticalSource('bi', 1424, 864, 'B_OTA', `I=${gmS}*(V(ref_node)-V(fb_node))`);
-    asc.wirePath([[1424, 800], bOta.pos]);
-    asc.flag(1424, 800, 'comp_node');
+    const bOta = asc.placeVerticalSource(
+      'bv',
+      1376,
+      864,
+      'B_OTA',
+      `V=limit(V(comp_node)+100e3*${gmS}*(V(ref_node)-V(fb_node)),0.25,3.85)`
+    );
+    asc.wirePath([[1376, 800], bOta.pos]);
+    asc.flag(1376, 800, 'ea_int');
     asc.gnd(bOta.neg[0], bOta.neg[1]);
 
-    const rDcComp = asc.placeVerticalRes(1536, 864, 'R_DC_COMP', '10Meg');
-    asc.wirePath([[1424, 800], [1536, 800], rDcComp.top]);
-    asc.gnd(rDcComp.bot[0], rDcComp.bot[1]);
+    const rOtaG = asc.placeHorizontalRes(1424, 800, 'R_OTA_G', '100k');
+    asc.wirePath([[1376, 800], rOtaG.left]);
+    asc.wirePath([rOtaG.right, [1568, 800]]);
+    asc.flag(1568, 800, 'comp_node');
 
     const rComp = asc.placeVerticalRes(1664, 832, 'R_OTA_Z', `${res.R2_ota_kOhm.toFixed(2)}k`);
     const c1 = asc.placeVerticalCap(1664, 960, 'C_OTA_1', `${res.C1_ota_e24_nF.toFixed(2)}n`);
-    asc.wirePath([[1536, 800], [1664, 800], rComp.top]);
+    asc.wirePath([[1568, 800], [1664, 800], rComp.top]);
     asc.wirePath([rComp.bot, c1.top]);
+    asc.flag(1664, 936, 'comp_z');
     asc.gnd(c1.bot[0], c1.bot[1]);
 
     const c2 = asc.placeVerticalCap(1840, 864, 'C_OTA_2', `${res.C2_ota_e24_pF.toFixed(0)}p`);
     asc.wirePath([[1664, 800], [1840, 800], c2.top]);
     asc.gnd(c2.bot[0], c2.bot[1]);
   } else {
+    const r1ScaledK = res.R1_kOhm * vmcScale;
+    const rFbBotK = Math.max(0.2, (r1ScaledK * 2.5) / Math.max(0.5, state.Vout_V - 2.5));
     asc.flag(1008, 896, 'v_out');
-    const r1 = asc.placeHorizontalRes(1040, 896, 'R_COMP_1', `${res.R1_kOhm.toFixed(2)}k`);
+    const r1 = asc.placeHorizontalRes(1040, 896, 'R_COMP_1', `${r1ScaledK.toFixed(2)}k`);
     asc.wirePath([[1008, 896], r1.left]);
     asc.flag(1152, 896, 'fb_node');
-    const rBot = asc.placeVerticalRes(1152, 960, 'R_FB_BOT', `${res.R1_kOhm.toFixed(2)}k`);
+    const rBot = asc.placeVerticalRes(1152, 960, 'R_FB_BOT', `${rFbBotK.toFixed(3)}k`);
     asc.wirePath([[1152, 896], rBot.top]);
     asc.gnd(rBot.bot[0], rBot.bot[1]);
 
@@ -917,26 +970,49 @@ export function generateDcDcLtspiceAsc(
 
     asc.wirePath([r1.right, [1184, 896], [1184, 800], r2.left]);
     asc.wirePath([r2.right, [1360, 800], c1.left]);
+    asc.flag(1336, 800, 'comp_z');
     asc.wirePath([[1184, 896], [1184, 1008], c2.left]);
     asc.wirePath([c1.right, [1472, 800], [1472, 896]]);
     asc.wirePath([c2.right, [1472, 1008], [1472, 896]]);
     asc.flag(1472, 896, 'comp_node');
 
-    const vref = asc.placeVerticalSource('voltage', 1568, 896, 'V_REF', `${(state.Vout_V * 0.5).toFixed(3)}`);
+    if (res.isTwoZeroComp) {
+      asc.flag(1008, 1072, 'v_out');
+      const r3 = asc.placeHorizontalRes(1040, 1072, 'R_LEAD', `${(res.R3_kOhm * vmcScale).toFixed(2)}k`);
+      const c3 = asc.placeHorizontalCap(1152, 1072, 'C_LEAD', `${(res.C3_e24_nF / vmcScale).toFixed(2)}n`);
+      asc.wirePath([[1008, 1072], r3.left]);
+      asc.wirePath([r3.right, c3.left]);
+      asc.flag(1136, 1072, 'lead_mid');
+      asc.wirePath([c3.right, [1232, 1072], [1232, 1008], [1184, 1008]]);
+    }
+
+    const vref = asc.placeVerticalSource('voltage', 1568, 896, 'V_REF', '2.5');
     asc.flag(1568, 880, 'ref_node');
     asc.wirePath([vref.pos, [1568, 880]]);
     asc.gnd(vref.neg[0], vref.neg[1]);
 
-    const bErr = asc.placeVerticalSource(
+    const bEa = asc.placeVerticalSource(
       'bv',
-      1712,
+      1664,
       896,
-      'B_ERR',
-      'V=limit({D_INIT}*4.0+8.0*(V(ref_node)-V(fb_node))+4000*idt(V(ref_node)-V(fb_node)),0.25,3.85)'
+      'B_EA',
+      'V=limit({D_INIT}*4.0+5000.0*(V(ref_node)-V(fb_node)),0.25,3.85)'
     );
-    asc.flag(1712, 880, 'comp_node');
-    asc.wirePath([[1712, 880], bErr.pos]);
-    asc.gnd(bErr.neg[0], bErr.neg[1]);
+    asc.flag(1664, 880, 'ea_raw');
+    asc.wirePath([[1664, 880], bEa.pos]);
+    asc.gnd(bEa.neg[0], bEa.neg[1]);
+
+    const rEaP = asc.placeHorizontalRes(1696, 880, 'R_EA_P', '100');
+    asc.wirePath([[1664, 880], rEaP.left]);
+    asc.flag(1792, 880, 'ea_int');
+    const cEaP = asc.placeVerticalCap(1792, 912, 'C_EA_P', '1n');
+    asc.wirePath([rEaP.right, [1792, 880], cEaP.top]);
+    asc.gnd(cEaP.bot[0], cEaP.bot[1]);
+
+    const rEaOut = asc.placeHorizontalRes(1824, 880, 'R_EA_OUT', '50');
+    asc.wirePath([[1792, 880], rEaOut.left]);
+    asc.wirePath([rEaOut.right, [1920, 880]]);
+    asc.flag(1920, 880, 'comp_node');
   }
 
   // --------------------------------------------------------------------------
@@ -956,7 +1032,7 @@ export function generateDcDcLtspiceAsc(
   asc.directive(
     X_DIR,
     800,
-    `.ic V(v_out)=${(state.Vout_V * 0.94).toFixed(2)} V(comp_node)=${(deff * 4.0).toFixed(3)} V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0`
+    `.ic V(v_out)=${(state.Vout_V * 0.98).toFixed(2)}${res.isLLC ? '' : ` V(v_out_l)=${(state.Vout_V * 0.98).toFixed(2)}`} V(comp_node)=${(deff * 4.0).toFixed(3)} ${isOta ? `V(comp_z)=${(deff * 4.0).toFixed(3)} V(fb_node)=1.25` : `V(ea_int)=${(deff * 4.0).toFixed(3)} V(comp_z)=2.5 V(fb_node)=2.5${res.isTwoZeroComp ? ` V(lead_mid)=${(state.Vout_V * 0.98).toFixed(2)}` : ''}`} V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0`
   );
   asc.directive(X_DIR, 836, '.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7');
   asc.directive(X_DIR, 872, `.tran 0 ${tStop_us}u 0 ${tStop_us <= 10000 ? '50n' : '100n'}`);

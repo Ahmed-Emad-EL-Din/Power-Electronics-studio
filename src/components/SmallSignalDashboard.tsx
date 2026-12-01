@@ -712,6 +712,92 @@ export const SmallSignalDashboard: React.FC<SmallSignalDashboardProps> = ({
             </div>
           </div>
         </div>
+
+        {activeLoop === 'dcdc-loop' && (
+          <div
+            data-testid="dcdc-control-advisor"
+            className={`mt-3 rounded-md border px-3.5 py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 text-xs ${
+              dcdcRes.ctrl_design_health === 'unstable'
+                ? 'bg-rose-50/80 dark:bg-rose-950/25 border-rose-300 dark:border-rose-500/40 text-rose-900 dark:text-rose-200'
+                : dcdcRes.ctrl_design_health === 'warning'
+                ? 'bg-amber-50/80 dark:bg-amber-950/25 border-amber-300 dark:border-amber-500/40 text-amber-900 dark:text-amber-200'
+                : 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-500/30 text-emerald-900 dark:text-emerald-200'
+            }`}
+          >
+            <div className="flex items-start gap-2.5">
+              {dcdcRes.ctrl_design_health === 'optimal' ? (
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              ) : (
+                <AlertTriangle
+                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                    dcdcRes.ctrl_design_health === 'unstable'
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                />
+              )}
+              <div className="space-y-1">
+                <div className="font-semibold flex flex-wrap items-center gap-2">
+                  <span>
+                    {dcdcRes.ctrl_design_health === 'unstable'
+                      ? 'Control Loop Instability / Oscillation Guard'
+                      : dcdcRes.ctrl_design_health === 'warning'
+                      ? 'Control Loop Design Warning'
+                      : 'Control Loop & SPICE Synthesis Guard: Verified'}
+                  </span>
+                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10">
+                    f₀={dcdcRes.f0_lc_kHz.toFixed(2)} kHz · f_esr={dcdcRes.f_esr_kHz.toFixed(1)} kHz · ReqBoost=
+                    {dcdcRes.reqBoost_deg.toFixed(0)}°
+                    {dcdcRes.isCurrentOrChargeMode ? ` · Vcs,pk=${dcdcRes.V_cs_pk_V.toFixed(2)} V` : ''}
+                  </span>
+                </div>
+                <p className="text-[11px] opacity-90">{dcdcRes.ctrl_design_summary}</p>
+              </div>
+            </div>
+
+            {dcdcRes.ctrl_design_health !== 'optimal' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDcdcState((prev) => {
+                    const next: DcDcDesignState = { ...prev };
+                    if (!dcdcRes.ctrl_nyquist_ok || dcdcRes.pm_actual_deg < 45) {
+                      next.fc_target_kHz = dcdcRes.ctrl_recommended_fc_kHz;
+                    }
+                    if (dcdcRes.pm_actual_deg < 48) {
+                      next.pm_target_deg = Math.max(prev.pm_target_deg, 55);
+                    }
+                    if (!dcdcRes.isLLC && prev.controlType === '2p2z' && dcdcRes.reqBoost_deg > 72) {
+                      next.controlType = 'type-iii';
+                    }
+                    if (
+                      dcdcRes.isCurrentOrChargeMode &&
+                      (prev.slopeFactor_mc < dcdcRes.mc_min_recommended || dcdcRes.Qp_subharmonic > 1.25)
+                    ) {
+                      next.slopeFactor_mc = Math.max(
+                        1.75,
+                        Number(dcdcRes.mc_min_recommended.toFixed(2))
+                      );
+                    }
+                    if (
+                      dcdcRes.isCurrentOrChargeMode &&
+                      (dcdcRes.V_cs_pk_V < 0.12 || dcdcRes.V_cs_pk_V > 2.2)
+                    ) {
+                      next.Rsense_mOhm = dcdcRes.ctrl_recommended_Rsense_mOhm;
+                    }
+                    if (!dcdcRes.isLLC && dcdcRes.f_esr_kHz < next.fc_target_kHz && dcdcRes.gm_actual_dB < 5.5) {
+                      next.ESR_Co_mOhm = Math.max(0.5, Number((prev.ESR_Co_mOhm * 0.35).toFixed(1)));
+                    }
+                    return next;
+                  });
+                }}
+                className="shrink-0 px-3 py-1.5 rounded-md font-medium text-[11px] bg-slate-900 text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200 transition-colors cursor-pointer"
+              >
+                Auto-Fix Control Loop
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Main Grid: Left Live Operating Point & Component Controls | Right Interactive Bode & Stability Suite */}

@@ -568,6 +568,19 @@ describe('Power Electronics Studio — Automated UI, Button, Theme & Code-Splitt
     await flushAsync(80);
     assert.equal(getSecValue(), selectedSrId, 'Locked Sec Device must NEVER be changed when switching rectMode');
 
+    // 4. Output Voltage Ripple Limit (ΔVout max %) lock toggle and live ΔVout Result readout
+    const ctrlSectionBtn = findButtonByText(host, 'Control, Gate Drive & Thermal');
+    assert.ok(ctrlSectionBtn, 'expected Control, Gate Drive & Thermal accordion button');
+    await act(async () => {
+      ctrlSectionBtn.click();
+    });
+    await flushAsync(40);
+    const rippleReadout = host.querySelector('[data-testid="dcdc-vout-ripple-result"]');
+    assert.ok(rippleReadout, 'expected live ΔVout Result readout in DC-DC Workbench');
+    assert.ok(rippleReadout.textContent?.includes('mVpp'), `expected mVpp unit in readout, got ${rippleReadout.textContent}`);
+    const lockRippleBtn = host.querySelector('button[aria-label="Unlock Vout ripple limit"], button[aria-label="Lock Vout ripple limit"]');
+    assert.ok(lockRippleBtn, 'expected lock/unlock button for Vout ripple limit');
+
     await act(async () => {
       root.unmount();
     });

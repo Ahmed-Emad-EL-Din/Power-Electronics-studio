@@ -254,8 +254,23 @@ export function generateDcDcSpiceNetlist(
         `R_G4 g_q4_drv g_q4 4.7`
       );
     } else {
+      const isCurrentMode = state.controlType !== '2p2z' && state.controlType !== 'type-iii';
+      const nPhases = state.topology === 'psfb-2ph' ? 2 : 1;
+      const isCdr = state.txType === 'current-doubler';
+      const loEffH = Math.max(0.5e-6, (passives.Lo_uH * 1e-6) / (nPhases * (isCdr ? 2 : 1)));
+      const nTurns = Math.max(0.2, res.Np_actual / Math.max(1, res.Ns_actual));
+      const vRectDrive = Math.max(10, state.Vin_nom_V / nTurns);
+      const fCiHz = Math.min(fswHz * 0.35, Math.max(5e3, fswHz * 0.25));
+      const kiInner = (2 * Math.PI * fCiHz * loEffH) / vRectDrive;
+      const kRefl = isCdr ? 1 / (2 * nTurns) : 1 / nTurns;
+      const rSenseEff = Math.max(0.005, (state.Rsense_mOhm * 1e-3) / kRefl);
+      const gCs = 1 / rSenseEff;
+      const iOutNom = state.Pout_W / Math.max(1, state.Vout_V);
+      const dCmdLine = isCurrentMode
+        ? `B_DCMD d_cmd_dc 0 V=min(max(D_INIT+${kiInner.toFixed(5)}*((V(comp_node)-D_INIT*4.0)*${gCs.toFixed(3)}+${iOutNom.toFixed(2)}-(V(v_out_l)-V(v_out))*1000.0),0.08),0.92)`
+        : `B_DCMD d_cmd_dc 0 V=min(max(V(comp_node)*0.25,0.08),0.92)`;
       header.push(
-        `B_DCMD d_cmd_dc 0 V=limit((V(comp_node)+(V(ref_node)-V(fb_node)))*0.25,0.08,0.92)`,
+        dCmdLine,
         `B_G3 g_q3_drv ${sk3} V={VGS_DRV*0.5*(1+tanh(60*(sin(2*pi*(time/TSW)-pi*V(d_cmd_dc)-pi*TDEAD/TSW)-sin(pi*TDEAD/TSW))))}`,
         `R_G3 g_q3_drv g_q3 4.7`,
         `B_G4 g_q4_drv ${sk4} V={VGS_DRV*0.5*(1+tanh(60*(-sin(2*pi*(time/TSW)-pi*V(d_cmd_dc)-pi*TDEAD/TSW)-sin(pi*TDEAD/TSW))))}`,
@@ -335,7 +350,7 @@ export function generateDcDcSpiceNetlist(
       ...buildDcDcSrSpiceLines(state.txType, secModel, useSrMosfet, 'v_rect', 'VGS_DRV'),
       ...rcdClampLines('sec_ct', true),
       ...(emitSecSnubber ? [`R_SNUB sec_ct snub_mid ${rSnubStr}`, `C_SNUB snub_mid 0 ${cSnubStr}`] : []),
-      `L_OUT sec_ct v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
+      `L_OUT sec_ct ${res.isLLC ? 'v_out' : 'v_out_l'} ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   } else if (state.txType === 'current-doubler') {
     header.push(
@@ -355,8 +370,8 @@ export function generateDcDcSpiceNetlist(
             `C_SNUB2 snub_n 0 ${cSnubStr}`,
           ]
         : []),
-      `L_OUT1 sec_p v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
-      `L_OUT2 sec_n v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
+      `L_OUT1 sec_p ${res.isLLC ? 'v_out' : 'v_out_l'} ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
+      `L_OUT2 sec_n ${res.isLLC ? 'v_out' : 'v_out_l'} ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   } else {
     header.push(
@@ -369,7 +384,7 @@ export function generateDcDcSpiceNetlist(
       ...buildDcDcSrSpiceLines(state.txType, secModel, useSrMosfet, 'v_rect', 'VGS_DRV'),
       ...rcdClampLines('v_rect', true),
       ...(emitSecSnubber ? [`R_SNUB v_rect snub_mid ${rSnubStr}`, `C_SNUB snub_mid 0 ${cSnubStr}`] : []),
-      `L_OUT v_rect v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
+      `L_OUT v_rect ${res.isLLC ? 'v_out' : 'v_out_l'} ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`
     );
   }
 
@@ -407,26 +422,34 @@ export function generateDcDcSpiceNetlist(
             `L_SEC2_2 sec_ct2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
             `K_TX2 L_PRI_2 L_SEC1_2 L_SEC2_2 0.9995`,
             ...buildDcDcSrSpiceLines(state.txType, secModel, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
-            `L_OUT_2 sec_ct2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
+            `L_OUT_2 sec_ct2 ${res.isLLC ? 'v_out' : 'v_out_l'} ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
           ]
         : state.txType === 'current-doubler'
         ? [
             `L_SEC1_2 sec_p2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
             `K_TX2 L_PRI_2 L_SEC1_2 0.9995`,
             ...buildDcDcSrSpiceLines(state.txType, secModel, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
-            `L_OUT1_2 sec_p2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
-            `L_OUT2_2 sec_n2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
+            `L_OUT1_2 sec_p2 ${res.isLLC ? 'v_out' : 'v_out_l'} ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
+            `L_OUT2_2 sec_n2 ${res.isLLC ? 'v_out' : 'v_out_l'} ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
           ]
         : [
             `L_SEC1_2 sec_p2 sec_n2 ${Lsec_uH.toFixed(3)}u`,
             `K_TX2 L_PRI_2 L_SEC1_2 0.9995`,
             ...buildDcDcSrSpiceLines(state.txType, secModel, useSrMosfet, 'v_rect2', 'VGS_DRV', '_2'),
-            `L_OUT_2 v_rect2 v_out ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
+            `L_OUT_2 v_rect2 ${res.isLLC ? 'v_out' : 'v_out_l'} ${passives.Lo_uH.toFixed(2)}u Rser=${loRser}`,
           ])
     );
   }
 
+  const isOta = !res.isTwoZeroComp && res.type2Architecture === 'ota';
+  const isPureVmc = !res.isLLC && (state.controlType === '2p2z' || state.controlType === 'type-iii');
+  const vmcScale = isPureVmc ? 0.25 : 1.0;
+  const r1ScaledK = res.R1_kOhm * vmcScale;
+  const rFbBotK = Math.max(0.2, (r1ScaledK * 2.5) / Math.max(0.5, state.Vout_V - 2.5));
+  const gmS = (res.ota_gm_mS * 1e-3).toFixed(5);
+
   header.push(
+    ...(res.isLLC ? [] : [`R_IOUT_SNS v_out_l v_out 1m`]),
     ``,
     `* Hybrid Output Capacitor Bank (Parallel Multi-Technology Branches) & Load`,
     ...coutUnits.map(
@@ -434,32 +457,35 @@ export function generateDcDcSpiceNetlist(
     ),
     `R_LOAD v_out 0 ${Rload_Ohm.toFixed(3)}`,
     ``,
-    `* Error Amplifier & ${res.isTwoZeroComp ? 'Type-III' : 'Type-II'} Compensator (${state.controlType.toUpperCase()} -- ${res.type2Architecture === 'ota' ? `OTA gm=${res.ota_gm_mS.toFixed(2)}mS` : 'Op-Amp'})`,
-    ...(!res.isTwoZeroComp && res.type2Architecture === 'ota'
+    `* Error Amplifier & ${res.isTwoZeroComp ? 'Type-III' : 'Type-II'} Compensator (${state.controlType.toUpperCase()} -- ${isOta ? `OTA gm=${res.ota_gm_mS.toFixed(2)}mS` : 'Op-Amp'})`,
+    ...(isOta
       ? [
           `R_FB_TOP v_out fb_node ${res.R1_ota_kOhm.toFixed(2)}k`,
           `R_FB_BOT fb_node 0 ${res.R4_ota_kOhm.toFixed(2)}k`,
           `V_REF ref_node 0 DC 1.25`,
-          `G_OTA 0 comp_node ref_node fb_node ${(res.ota_gm_mS * 1e-3).toFixed(5)}`,
-          `R_DC_COMP comp_node 0 10Meg`,
+          `B_OTA ea_int 0 V=min(max(V(comp_node)+100e3*${gmS}*(V(ref_node)-V(fb_node)),0.25),3.85)`,
+          `R_OTA_G ea_int comp_node 100k`,
           `R_OTA_Z comp_node comp_z ${res.R2_ota_kOhm.toFixed(2)}k`,
           `C_OTA_1 comp_z 0 ${res.C1_ota_e24_nF.toFixed(2)}n`,
           `C_OTA_2 comp_node 0 ${res.C2_ota_e24_pF.toFixed(0)}p`,
         ]
       : [
-          `R_COMP_1 v_out fb_node ${res.R1_kOhm.toFixed(2)}k`,
-          `R_FB_BOT fb_node 0 ${res.R1_kOhm.toFixed(2)}k`,
+          `R_COMP_1 v_out fb_node ${r1ScaledK.toFixed(2)}k`,
+          `R_FB_BOT fb_node 0 ${rFbBotK.toFixed(3)}k`,
           `R_COMP_2 fb_node comp_z ${res.R2_kOhm.toFixed(2)}k`,
           `C_COMP_1 comp_z comp_node ${res.C1_e24_nF.toFixed(2)}n`,
           `C_COMP_2 fb_node comp_node ${res.C2_e24_pF.toFixed(0)}p`,
           ...(res.isTwoZeroComp
             ? [
-                `R_LEAD v_out lead_mid ${res.R3_kOhm.toFixed(2)}k`,
-                `C_LEAD lead_mid fb_node ${res.C3_e24_nF.toFixed(2)}n`,
+                `R_LEAD v_out lead_mid ${(res.R3_kOhm * vmcScale).toFixed(2)}k`,
+                `C_LEAD lead_mid fb_node ${(res.C3_e24_nF / vmcScale).toFixed(2)}n`,
               ]
             : []),
-          `B_ERR comp_node 0 V=limit(D_INIT*4.0+8.0*(V(ref_node)-V(fb_node))+4000*idt(V(ref_node)-V(fb_node)),0.25,3.85)`,
-          `V_REF ref_node 0 DC ${(state.Vout_V * 0.5).toFixed(3)}`,
+          `B_EA ea_raw 0 V=min(max(D_INIT*4.0+5000.0*(V(ref_node)-V(fb_node)),0.25),3.85)`,
+          `R_EA_P ea_raw ea_int 100`,
+          `C_EA_P ea_int 0 1n`,
+          `R_EA_OUT ea_int comp_node 50`,
+          `V_REF ref_node 0 DC 2.5`,
         ]),
     `* PCMC Artificial Slope Ramp: Se=${res.Se_ramp_V_us.toFixed(3)} V/us, mc=${res.mc_slope.toFixed(2)}, Qp=${res.Qp_subharmonic.toFixed(2)}`,
     ``,
@@ -467,7 +493,7 @@ export function generateDcDcSpiceNetlist(
     ...dedupeSpiceSubcktBlocks([priModel.spiceText, secModel.spiceText]),
     ``,
     `* Transient Simulation & Measurements`,
-    `.ic V(v_out)=${(state.Vout_V * 0.94).toFixed(2)} V(comp_node)=${(deff * 4.0).toFixed(3)} V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0${state.topology === 'psfb-2ph' ? ' V(sw_a2)=0 V(pri_lk2)=0 V(pri_hot2)=0 V(sw_b2)=0' : ''}`,
+    `.ic V(v_out)=${(state.Vout_V * 0.98).toFixed(2)}${res.isLLC ? '' : ` V(v_out_l)=${(state.Vout_V * 0.98).toFixed(2)}`} V(comp_node)=${(deff * 4.0).toFixed(3)} ${isOta ? `V(comp_z)=${(deff * 4.0).toFixed(3)} V(fb_node)=1.25` : `V(ea_int)=${(deff * 4.0).toFixed(3)} V(comp_z)=2.5 V(fb_node)=2.5${res.isTwoZeroComp ? ` V(lead_mid)=${(state.Vout_V * 0.98).toFixed(2)}` : ''}`} V(sw_a)=0 V(pri_lk)=0 V(pri_hot)=0 V(sw_b)=0${state.topology === 'psfb-2ph' ? ' V(sw_a2)=0 V(pri_lk2)=0 V(pri_hot2)=0 V(sw_b2)=0' : ''}`,
     `.options reltol=1m vntol=1m abstol=1e-9 gmin=1e-12 method=gear trtol=7`,
     `.tran 0 ${tStop_us}u 0 ${tStop_us <= 10000 ? '50n' : '100n'}`,
     `.meas TRAN Vout_avg AVG V(v_out) FROM ${(tStop_us * 0.72).toFixed(0)}u TO ${tStop_us}u`,

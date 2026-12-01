@@ -274,6 +274,7 @@ function sanitizeDcdcPatch(raw: Record<string, unknown>): Partial<DcDcDesignStat
   allowedKeys.add('type2Architecture');
   allowedKeys.add('ota_gm_mS');
   allowedKeys.add('Tj_max_limit_C');
+  allowedKeys.add('Vout_ripple_max_pct');
   allowedKeys.add('kelvinSourcePri');
   allowedKeys.add('Rth_TIM_CW');
   allowedKeys.add('Rth_TIM_sec_CW');
