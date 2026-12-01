@@ -27,11 +27,14 @@ import { evaluateDesignAlerts } from './designAlerts';
 import {
   autoSolveCapacitorBank,
   autoSolveHybridCapBank,
+  buildCapacitorBomCsv,
   buildHybridCapPreset,
+  computeCapacitorEngineeringAnalysis,
   expandHybridCapBankForSpice,
   extractCircuitCapacitors,
   extractCircuitInductors,
   getDefaultHybridCapBank,
+  parseCapDimensionsMm,
   rankInductorCoreMaterials,
   rankTransformerCoresForDcDc,
   solveCapacitorBank,
@@ -3092,5 +3095,81 @@ test('Output current ripple limit (Iout_ripple_max_pct) & Battery Charger CC/CV 
     assert.equal(parsed.project.dcdcState.Iout_ripple_max_pct, chgPsfbOpt.nextState.Iout_ripple_max_pct);
   }
 });
+
+test('Capacitor engineering extras: footprint parser, ripple budget, balancing/bleeder, temp sweep, BOM CSV', () => {
+  const cyl = parseCapDimensionsMm('Ø35 × 45 mm (Snap-In P=10mm)');
+  assert.equal(cyl.height_mm, 45);
+  assert.ok(cyl.footprint_mm2 > 1200, 'Ø35 mm snap-in courtyard area should exceed 1200 mm²');
+
+  const rect = parseCapDimensionsMm('41.5 × 28.0 × 37.0 mm (4-Pin)');
+  assert.equal(rect.height_mm, 37);
+  assert.ok(rect.footprint_mm2 > 1100, 'Rectangular MKP footprint area should exceed 1100 mm²');
+
+  // HV series-stacked DC-Link analysis
+  const analysis = computeCapacitorEngineeringAnalysis({
+    role: 'dc-link-bulk',
+    C_eff_uF: 840,
+    ESR_eff_mOhm: 48,
+    ESL_eff_nH: 4.5,
+    V_op_pk_V: 416,
+    I_hf_rms_A: 8.5,
+    I_lf_rms_A: 4.2,
+    f_sw_kHz: 65,
+    f_lf_Hz: 100,
+    seriesCount: 2,
+    parallelQty: 3,
+    P_loss_per_cap_W: 0.95,
+    Rth_ca_CW: 11.5,
+    Tmax_C: 105,
+    L0_hrs: 3000,
+    totalFootprint_mm2: 7992,
+    maxHeight_mm: 45,
+    Pout_W: 2000,
+    V_min_op_V: 320,
+    targetHoldup_ms: 20,
+    targetRipple_pct: 5,
+    prechargeR_Ohm: 22,
+  });
+
+  assert.equal(analysis.needsBalancing, true, '2S stack must flag balancing resistors required');
+  assert.equal(analysis.needsBleeder, true, '416V HV bus must flag IEC 62368 safety bleeder');
+  assert.ok(analysis.R_bal_kOhm >= 4.7 && analysis.R_bal_kOhm <= 470, 'E24 R_bal should be in practical kΩ range');
+  assert.ok(analysis.bleederDischarge60V_s > 0 && analysis.bleederDischarge60V_s <= 5.5, 'Bleeder should discharge HV bus below 60V promptly');
+  assert.ok(analysis.dV_total_pp_V > analysis.dV_C_pp_V, 'Total ripple must include both ΔV_C and ΔV_ESR');
+  assert.ok(analysis.holdupTime_ms !== null && analysis.holdupTime_ms > 5, 'Hold-up time should compute in ms');
+  assert.equal(analysis.tempSweep.length, 7, 'Ambient temperature sweep should cover 25..85°C in 7 steps');
+  assert.ok(
+    analysis.tempSweep[0].L10_kHrs > analysis.tempSweep[6].L10_kHrs,
+    'L10 lifetime must monotonically decrease as ambient rises from 25°C to 85°C'
+  );
+
+  // BOM CSV generation across all DC-DC capacitor banks
+  const dcdcState = { ...DCDC_PRESETS[0].state };
+  const dcdcRes = solveDcDcDesign(dcdcState);
+  const acdcState = { ...ACDC_PRESETS[0].state };
+  const acdcRes = solveAcDcDesign(acdcState);
+  const reqs = extractCircuitCapacitors('dcdc', dcdcState, dcdcRes, acdcState, acdcRes);
+  const csv = buildCapacitorBomCsv(
+    reqs.map((req) => ({
+      req,
+      sol: solveCapacitorBank(req, {}, UNLOCKED_CAP_BANK_LOCKS),
+      hybridSol:
+        req.id === 'dcdc-out-cap'
+          ? solveHybridCapBank(getDefaultHybridCapBank('dcdc-cout', dcdcState), {
+              fsw_kHz: dcdcRes.fRipple_out_kHz,
+              f_lf_Hz: 0,
+              I_hf_rms_A: dcdcRes.ICo_rms_A,
+              I_lf_rms_A: 0,
+              V_op_pk_V: dcdcState.Vout_V * 1.05,
+              Tamb_C: dcdcState.Tamb_C,
+            })
+          : undefined,
+    }))
+  );
+  const lines = csv.trim().split('\n');
+  assert.ok(lines[0].startsWith('Designator,Bank_Name,Architecture,'), 'BOM CSV header must match schema');
+  assert.ok(lines.length > reqs.length, 'BOM CSV must expand hybrid branches into individual rows');
+});
+
 
 

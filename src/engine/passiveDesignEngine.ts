@@ -3293,3 +3293,343 @@ export function resolveEffectiveAcDcPassives(
   };
 }
 
+// ============================================================================
+// CAPACITOR PHYSICAL FOOTPRINT, RIPPLE BUDGET, BALANCING & BOM EXPORT HELPERS
+// ============================================================================
+
+export function parseCapDimensionsMm(dimensions_mm: string): {
+  footprint_mm2: number;
+  height_mm: number;
+} {
+  const cyl = dimensions_mm.match(/Ø\s*([\d.]+)\s*[×x]\s*([\d.]+)/i);
+  if (cyl) {
+    const d = Number(cyl[1]) || 10;
+    const h = Number(cyl[2]) || 12;
+    return {
+      footprint_mm2: Number(((d + 1.5) * (d + 1.5)).toFixed(1)),
+      height_mm: h,
+    };
+  }
+  const rect = dimensions_mm.match(/([\d.]+)\s*[×x]\s*([\d.]+)\s*[×x]\s*([\d.]+)/i);
+  if (rect) {
+    const l = Number(rect[1]) || 10;
+    const w = Number(rect[2]) || 10;
+    const h = Number(rect[3]) || 10;
+    return {
+      footprint_mm2: Number(((l + 1.0) * (w + 1.0)).toFixed(1)),
+      height_mm: h,
+    };
+  }
+  return { footprint_mm2: 120, height_mm: 12 };
+}
+
+export function estimateBranchPhysicals(branch: CapBranchSpec): {
+  footprintEach_mm2: number;
+  height_mm: number;
+  unitCost_USD: number;
+} {
+  if (branch.mpn) {
+    const cots = READY_COTS_CAPACITORS.find((p) => p.mpn === branch.mpn);
+    if (cots) {
+      const dims = parseCapDimensionsMm(cots.dimensions_mm);
+      return {
+        footprintEach_mm2: dims.footprint_mm2,
+        height_mm: dims.height_mm,
+        unitCost_USD: cots.unitPrice_USD,
+      };
+    }
+  }
+  if (branch.technology === 'mlcc') {
+    return { footprintEach_mm2: 40.2, height_mm: 2.5, unitCost_USD: 0.72 };
+  }
+  if (branch.technology === 'polymer') {
+    return { footprintEach_mm2: 132, height_mm: 12.5, unitCost_USD: 1.25 };
+  }
+  if (branch.technology === 'film') {
+    return branch.vRated_V >= 600
+      ? { footprintEach_mm2: 1230, height_mm: 37, unitCost_USD: 4.25 }
+      : { footprintEach_mm2: 510, height_mm: 24, unitCost_USD: 1.65 };
+  }
+  // Electrolytic
+  return branch.vRated_V >= 300
+    ? { footprintEach_mm2: 1332, height_mm: 45, unitCost_USD: 6.45 }
+    : { footprintEach_mm2: 196, height_mm: 25, unitCost_USD: 0.95 };
+}
+
+export interface CapacitorEngineeringAnalysis {
+  dV_C_pp_V: number;
+  dV_ESR_pp_V: number;
+  dV_ESL_spike_V: number;
+  dV_total_pp_V: number;
+  dV_total_pct: number;
+  targetRipple_pp_V: number | null;
+  targetRipple_pct: number | null;
+  meetsRippleSpec: boolean;
+  energy_J: number;
+  charge_mC: number;
+  holdupTime_ms: number | null;
+  targetHoldup_ms: number | null;
+  prechargePeak_A: number;
+  prechargeTime3Tau_ms: number;
+  needsBalancing: boolean;
+  needsBleeder: boolean;
+  R_bal_kOhm: number;
+  P_Rbal_each_W: number;
+  recommendedResistorWatt_W: number;
+  totalBleederLoss_W: number;
+  bleederDischarge60V_s: number;
+  totalFootprint_cm2: number;
+  maxHeight_mm: number;
+  tempSweep: Array<{
+    Tamb_C: number;
+    T_hotspot_C: number;
+    L10_kHrs: number;
+  }>;
+}
+
+const E24_VALUES = [
+  1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6,
+  6.2, 6.8, 7.5, 8.2, 9.1,
+];
+
+function snapToE24Down(val: number): number {
+  if (!Number.isFinite(val) || val <= 0) return 10;
+  const exp = Math.floor(Math.log10(val));
+  const base = Math.pow(10, exp);
+  const norm = val / base;
+  let chosen = E24_VALUES[0];
+  for (const e of E24_VALUES) {
+    if (e <= norm + 1e-6) chosen = e;
+  }
+  return Number((chosen * base).toPrecision(3));
+}
+
+export function computeCapacitorEngineeringAnalysis(opts: {
+  role: string;
+  C_eff_uF: number;
+  ESR_eff_mOhm: number;
+  ESL_eff_nH: number;
+  V_op_pk_V: number;
+  I_hf_rms_A: number;
+  I_lf_rms_A: number;
+  f_sw_kHz: number;
+  f_lf_Hz?: number;
+  seriesCount: number;
+  parallelQty: number;
+  P_loss_per_cap_W: number;
+  Rth_ca_CW: number;
+  Tmax_C: number;
+  L0_hrs: number;
+  isPolymerLaw?: boolean;
+  totalFootprint_mm2: number;
+  maxHeight_mm: number;
+  Pout_W?: number;
+  V_min_op_V?: number;
+  targetHoldup_ms?: number | null;
+  targetRipple_pct?: number | null;
+  prechargeR_Ohm?: number;
+}): CapacitorEngineeringAnalysis {
+  const C_F = Math.max(1e-11, opts.C_eff_uF * 1e-6);
+  const f_sw_Hz = Math.max(1e3, opts.f_sw_kHz * 1e3);
+  const ESR_Ohm = Math.max(1e-4, opts.ESR_eff_mOhm * 1e-3);
+  const ESL_H = Math.max(1e-10, opts.ESL_eff_nH * 1e-9);
+  const V_op = Math.max(1, opts.V_op_pk_V);
+
+  // Ripple voltage breakdown (capacitive + ESR + switching edge ESL spike)
+  const dI_hf_pp =
+    opts.role === 'output-filter'
+      ? opts.I_hf_rms_A * Math.sqrt(12)
+      : opts.I_hf_rms_A * 2 * Math.SQRT2;
+  const dV_hf_C =
+    opts.role === 'output-filter'
+      ? dI_hf_pp / (8 * f_sw_Hz * C_F)
+      : dI_hf_pp / (2 * Math.PI * f_sw_Hz * C_F);
+  const f_lf = Math.max(40, opts.f_lf_Hz ?? 120);
+  const dV_lf_C =
+    opts.I_lf_rms_A > 0.05
+      ? (opts.I_lf_rms_A * 2 * Math.SQRT2) / (2 * Math.PI * f_lf * C_F)
+      : 0;
+  const dV_C_pp_V = Number((dV_hf_C + dV_lf_C).toFixed(3));
+  const dV_ESR_pp_V = Number((dI_hf_pp * ESR_Ohm).toFixed(3));
+  const dI_dt_A_per_us = Math.max(0.5, dI_hf_pp / Math.max(0.05, 0.05)); // ~50ns commutation edge indicator
+  const dV_ESL_spike_V = Number((ESL_H * dI_dt_A_per_us * 1e6 * 0.25).toFixed(3));
+  const dV_total_pp_V = Number((dV_C_pp_V + dV_ESR_pp_V).toFixed(3));
+  const dV_total_pct = Number(((dV_total_pp_V / V_op) * 100).toFixed(2));
+  const targetRipple_pct = opts.targetRipple_pct ?? null;
+  const targetRipple_pp_V =
+    targetRipple_pct !== null ? Number(((V_op * targetRipple_pct) / 100).toFixed(3)) : null;
+  const meetsRippleSpec =
+    targetRipple_pp_V === null ? true : dV_total_pp_V <= targetRipple_pp_V * 1.02;
+
+  const energy_J = Number((0.5 * C_F * V_op * V_op).toFixed(2));
+  const charge_mC = Number((C_F * V_op * 1000).toFixed(2));
+  const R_pre = Math.max(1, opts.prechargeR_Ohm ?? 22);
+  const prechargePeak_A = Number((V_op / R_pre).toFixed(1));
+  const prechargeTime3Tau_ms = Number((3 * R_pre * C_F * 1000).toFixed(1));
+
+  let holdupTime_ms: number | null = null;
+  if (opts.Pout_W && opts.Pout_W > 0 && opts.V_min_op_V !== undefined && V_op > opts.V_min_op_V) {
+    holdupTime_ms = Number(
+      ((0.5 * C_F * (V_op * V_op - opts.V_min_op_V * opts.V_min_op_V)) / opts.Pout_W * 1000).toFixed(2)
+    );
+  }
+
+  // Series Balancing & HV Safety Bleeder Resistor (IEC 62368-1 < 60 V within 5 s)
+  const S = Math.max(1, Math.round(opts.seriesCount));
+  const needsBalancing = S > 1;
+  const needsBleeder = V_op >= 60;
+  const V_each = V_op / S;
+  const I_leak_A = Math.max(50e-6, 0.01e-6 * (opts.C_eff_uF * S) * V_each);
+  const R_bal_for_leak_Ohm = needsBalancing ? V_each / (10 * I_leak_A) : 470e3;
+  const R_total_for_bleed_Ohm =
+    V_op > 60 ? 4.5 / (C_F * Math.log(V_op / 60)) : 470e3;
+  const R_each_max_Ohm = Math.min(R_bal_for_leak_Ohm, R_total_for_bleed_Ohm / S, 470e3);
+  const R_bal_Ohm = Math.max(4700, snapToE24Down(R_each_max_Ohm));
+  const R_bal_kOhm = Number((R_bal_Ohm / 1000).toFixed(2));
+  const P_Rbal_each_W = Number(((V_each * V_each) / R_bal_Ohm).toFixed(3));
+  const wattSteps = [0.25, 0.5, 1, 2, 3, 5, 10];
+  const recommendedResistorWatt_W =
+    wattSteps.find((w) => w >= P_Rbal_each_W * 2.0) ?? 10;
+  const nBalStrings = needsBalancing ? Math.max(1, opts.parallelQty) : 1;
+  const totalBleederLoss_W = Number((P_Rbal_each_W * S * nBalStrings).toFixed(2));
+  const R_total_equiv_Ohm = (R_bal_Ohm * S) / nBalStrings;
+  const bleederDischarge60V_s =
+    V_op > 60 ? Number((R_total_equiv_Ohm * C_F * Math.log(V_op / 60)).toFixed(2)) : 0;
+
+  // Ambient Temperature Sensitivity Sweep (25°C .. 85°C)
+  const deltaT = Math.max(0, opts.P_loss_per_cap_W * opts.Rth_ca_CW);
+  const tempSweep = [25, 35, 45, 55, 65, 75, 85].map((tamb) => {
+    const tHot = tamb + deltaT;
+    const rawL10 = opts.isPolymerLaw
+      ? opts.L0_hrs * Math.pow(10, (opts.Tmax_C - tHot) / 20)
+      : opts.L0_hrs * Math.pow(2, (opts.Tmax_C - tHot) / 10);
+    return {
+      Tamb_C: tamb,
+      T_hotspot_C: Number(tHot.toFixed(1)),
+      L10_kHrs: Number((Math.min(500000, Math.max(100, rawL10)) / 1000).toFixed(1)),
+    };
+  });
+
+  return {
+    dV_C_pp_V,
+    dV_ESR_pp_V,
+    dV_ESL_spike_V,
+    dV_total_pp_V,
+    dV_total_pct,
+    targetRipple_pp_V,
+    targetRipple_pct,
+    meetsRippleSpec,
+    energy_J,
+    charge_mC,
+    holdupTime_ms,
+    targetHoldup_ms: opts.targetHoldup_ms ?? null,
+    prechargePeak_A,
+    prechargeTime3Tau_ms,
+    needsBalancing,
+    needsBleeder,
+    R_bal_kOhm,
+    P_Rbal_each_W,
+    recommendedResistorWatt_W,
+    totalBleederLoss_W,
+    bleederDischarge60V_s,
+    totalFootprint_cm2: Number((opts.totalFootprint_mm2 / 100).toFixed(2)),
+    maxHeight_mm: Number(opts.maxHeight_mm.toFixed(1)),
+    tempSweep,
+  };
+}
+
+export function buildCapacitorBomCsv(
+  entries: Array<{
+    req: CircuitCapacitorRequirement;
+    sol: CapacitorBankSolution;
+    hybridSol?: HybridCapBankSolution;
+  }>
+): string {
+  const esc = (v: string | number) => {
+    const s = String(v ?? '');
+    return /[,"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = [
+    'Designator',
+    'Bank_Name',
+    'Architecture',
+    'Technology',
+    'MPN',
+    'Manufacturer',
+    'LCSC',
+    'Series_S',
+    'Parallel_P',
+    'Total_Qty',
+    'Unit_C_uF',
+    'Bank_C_eff_uF',
+    'V_rated_V',
+    'Unit_ESR_mOhm',
+    'Unit_ESL_nH',
+    'Loss_W',
+    'L10_kHrs',
+    'Unit_Cost_USD',
+    'Ext_Cost_USD',
+  ];
+  const rows: string[][] = [header];
+
+  for (const { req, sol, hybridSol } of entries) {
+    if (hybridSol) {
+      hybridSol.branches.forEach((br, idx) => {
+        const s = br.branch.seriesCount ?? 1;
+        const p = br.branch.qty;
+        const qty = s * p;
+        const phys = estimateBranchPhysicals(br.branch);
+        const cots = br.branch.mpn
+          ? READY_COTS_CAPACITORS.find((c) => c.mpn === br.branch.mpn)
+          : undefined;
+        rows.push([
+          `${req.designator}_B${idx + 1}`,
+          `${req.name} (${br.branch.label})`,
+          'Hybrid Branch',
+          br.branch.technology,
+          br.branch.mpn || br.branch.label,
+          cots?.manufacturer || 'Custom',
+          cots?.lcscPartNumber || '',
+          String(s),
+          String(p),
+          String(qty),
+          String(br.branch.capEach_uF),
+          br.branchCapEff_uF.toFixed(2),
+          String(br.branch.vRated_V * s),
+          String(br.branch.esrEach_mOhm),
+          String(br.branch.eslEach_nH),
+          br.P_loss_branch_W.toFixed(3),
+          (br.L10_life_hrs / 1000).toFixed(1),
+          phys.unitCost_USD.toFixed(2),
+          (phys.unitCost_USD * qty).toFixed(2),
+        ]);
+      });
+    } else {
+      rows.push([
+        req.designator,
+        req.name,
+        'Single-Tech Matrix',
+        sol.unitPart.dielectricLabel,
+        sol.unitPart.mpn,
+        sol.unitPart.manufacturer,
+        sol.unitPart.lcscPartNumber || '',
+        String(sol.seriesCount),
+        String(sol.parallelCount),
+        String(sol.totalUnits),
+        String(sol.unitPart.C_uF),
+        sol.bank_C_uF.toFixed(2),
+        String(sol.bank_V_rated_V),
+        String(sol.unitPart.ESR_mOhm),
+        String(sol.unitPart.ESL_nH),
+        sol.P_loss_total_W.toFixed(3),
+        (sol.L10_life_hrs / 1000).toFixed(1),
+        sol.unitPart.unitPrice_USD.toFixed(2),
+        sol.totalCost_USD.toFixed(2),
+      ]);
+    }
+  }
+
+  return rows.map((r) => r.map(esc).join(',')).join('\n');
+}
+
+
