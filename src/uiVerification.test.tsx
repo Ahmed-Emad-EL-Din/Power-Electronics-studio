@@ -337,6 +337,43 @@ describe('Power Electronics Studio — Automated UI, Button, Theme & Code-Splitt
     });
     await flushAsync(30);
 
+    // Exercise reorganized AllCapacitorsDesigner controls & sub-tabs
+    const autoSolveAllBtn = findButtonByText(host, 'Auto-Solve All Unlocked');
+    assert.ok(autoSolveAllBtn, 'expected Auto-Solve All Unlocked button in AllCapacitorsDesigner');
+    const exportBomBtn = findButtonByText(host, 'Export BOM CSV');
+    assert.ok(exportBomBtn, 'expected Export BOM CSV button in AllCapacitorsDesigner');
+
+    const rippleTabBtn = findButtonByText(host, 'Ripple & |Z(f)|');
+    assert.ok(rippleTabBtn, 'expected Ripple & |Z(f)| sub-tab');
+    await act(async () => {
+      rippleTabBtn.click();
+    });
+    await flushAsync(40);
+    assert.ok((host.textContent || '').includes('Capacitive Ripple (ΔV_C)'), 'expected ripple decomposition readout');
+
+    const thermalTabBtn = findButtonByText(host, 'Thermal, L10 & Balancing');
+    assert.ok(thermalTabBtn, 'expected Thermal, L10 & Balancing sub-tab');
+    await act(async () => {
+      thermalTabBtn.click();
+    });
+    await flushAsync(40);
+    assert.ok((host.textContent || '').includes('Recommended E24 R_bal'), 'expected balancing & bleeder calculator');
+
+    const catalogTabBtn = findButtonByText(host, 'COTS Catalog');
+    assert.ok(catalogTabBtn, 'expected COTS Catalog sub-tab');
+    await act(async () => {
+      catalogTabBtn.click();
+    });
+    await flushAsync(40);
+    assert.ok((host.textContent || '').includes('+ Hybrid Branch'), 'expected + Hybrid Branch action on hybrid bus cap');
+
+    const designTabBtn = findButtonByText(host, 'Design & Matrix');
+    assert.ok(designTabBtn, 'expected Design & Matrix sub-tab');
+    await act(async () => {
+      designTabBtn.click();
+    });
+    await flushAsync(30);
+
     // Navigate to Passives & EMI -> EMI Filter & verify Auto-Solve EMI Caps + Lock buttons
     const emiTabBtn = findButtonByText(host, 'EMI Filter');
     assert.ok(emiTabBtn, 'expected EMI Filter sub-tab');

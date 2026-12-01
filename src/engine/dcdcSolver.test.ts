@@ -27,11 +27,14 @@ import { evaluateDesignAlerts } from './designAlerts';
 import {
   autoSolveCapacitorBank,
   autoSolveHybridCapBank,
+  buildCapacitorBomCsv,
   buildHybridCapPreset,
+  computeCapacitorEngineeringAnalysis,
   expandHybridCapBankForSpice,
   extractCircuitCapacitors,
   extractCircuitInductors,
   getDefaultHybridCapBank,
+  parseCapDimensionsMm,
   rankInductorCoreMaterials,
   rankTransformerCoresForDcDc,
   solveCapacitorBank,
@@ -74,6 +77,7 @@ import {
 import {
   extractQspiceComponents,
   findQspiceComponentOverlaps,
+  findQspiceOffGridSnapItems,
   findQspiceUnnamedWireNets,
   findQspiceWirePinCollisions,
 } from './qspiceExporter';
@@ -2342,7 +2346,7 @@ test('Verbatim manufacturer Infineon L0 SPICE models preserved unmodified with d
   // Si SR vs SiC SR drive voltage & non-overlapping D_CLMP2/B_DCMD/B_G3/B_G4 coordinates
   const psfb0Qsp = generateDcDcQspiceBundle(DCDC_PRESETS[0].state, psfb400Res);
   assert.ok(psfb0Qsp.qschContent.includes('V=10*0.5*(1+tanh(120*('), 'Si SR IPP110N20N3 uses 10V gate drive');
-  assert.ok(psfb0Qsp.qschContent.includes('«component (1650,400)'), 'D_CLMP2 placed at x=1650 clear of R_ISNS/sw_b');
+  assert.ok(psfb0Qsp.qschContent.includes('«component (1800,400)'), 'D_CLMP2 placed on 100/200-unit snap grid at x=1800 clear of R_ISNS/sw_b');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-2800)'), 'B_DCMD placed at x=-10600');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-3400,-2800)'), 'B_G3 placed at x=-3400 clear of B_DCMD');
   assert.ok(psfb0Qsp.qschContent.includes('«component (-10600,-4200)'), 'B_G4 placed at x=-10600');
@@ -2681,6 +2685,94 @@ test('QSPICE schematic layout audit passes with 0 overlaps/collisions/unnamed ne
   assert.deepEqual(findQspiceComponentOverlaps(syncRcdQsch.qschContent), []);
   assert.deepEqual(findQspiceWirePinCollisions(syncRcdQsch.qschContent), []);
   assert.deepEqual(findQspiceUnnamedWireNets(syncRcdQsch.qschContent), []);
+  assert.deepEqual(findQspiceOffGridSnapItems(syncRcdQsch.qschContent), []);
+});
+
+test('QSPICE schematics strictly align to 100-unit snap grid and embed concise V+I .plot directives in .qsch and .cir', () => {
+  const assertPlotDirectivesValid = (label: string, qschText: string, cirText?: string) => {
+    const plotLines = qschText.split(/\r?\n/).filter((l) => l.includes('.plot '));
+    assert.equal(plotLines.length, 3, `Expected 3 concise .plot directives in ${label}, got ${plotLines.length}`);
+    const comps = extractQspiceComponents(qschText);
+    const compRefs = new Set(comps.map((c) => c.ref));
+    const nets = new Set<string>();
+    for (const raw of qschText.split(/\r?\n/)) {
+      const t = raw.trim();
+      const wm = t.match(/^«wire\s+\(-?\d+,-?\d+\)\s+\(-?\d+,-?\d+\)\s+"([^"]*)"»$/);
+      if (wm && wm[1]) nets.add(wm[1]);
+      const nm = t.match(/^«net\s+\(-?\d+,-?\d+\)\s+\d+\s+\d+\s+\d+\s+"([^"]+)"»$/);
+      if (nm) nets.add(nm[1]);
+    }
+    for (const pl of plotLines) {
+      assert.ok(/V\([a-zA-Z0-9_,]+\)/.test(pl), `Plot window must include a voltage trace in ${label}: ${pl.trim()}`);
+      assert.ok(/I\([a-zA-Z0-9_]+\)/.test(pl), `Plot window must include a current trace in ${label}: ${pl.trim()}`);
+      for (const vm of pl.matchAll(/V\(([a-zA-Z0-9_,]+)\)/g)) {
+        for (const net of vm[1].split(',')) {
+          assert.ok(nets.has(net), `Plot net V(${net}) missing in ${label}: ${pl.trim()}`);
+        }
+      }
+      for (const im of pl.matchAll(/I\(([a-zA-Z0-9_]+)\)/g)) {
+        assert.ok(compRefs.has(im[1]), `Plot current I(${im[1]}) missing in ${label}: ${pl.trim()}`);
+      }
+    }
+    // Clamp diodes must be strictly on 200-unit (and 100-unit) grid so QSPICE dragging always snaps cleanly
+    for (const c of comps) {
+      if (c.ref.startsWith('D_CLMP') || c.ref.startsWith('D_RCD')) {
+        assert.equal(c.x % 200, 0, `${c.ref} x=${c.x} must sit on 200-unit grid in ${label}`);
+        assert.equal(c.y % 200, 0, `${c.ref} y=${c.y} must sit on 200-unit grid in ${label}`);
+      }
+    }
+    if (cirText) {
+      const cirPlots = cirText.split(/\r?\n/).filter((l) => l.startsWith('.plot '));
+      assert.equal(cirPlots.length, 3, `Expected 3 concise .plot lines in ${label} .cir, got ${cirPlots.length}`);
+      for (const pl of cirPlots) {
+        assert.ok(/V\([a-zA-Z0-9_,]+\)/.test(pl), `.cir plot must include voltage in ${label}: ${pl}`);
+        assert.ok(/I\([a-zA-Z0-9_]+\)/.test(pl), `.cir plot must include current in ${label}: ${pl}`);
+        for (const vm of pl.matchAll(/V\(([a-zA-Z0-9_,]+)\)/g)) {
+          for (const net of vm[1].split(',')) {
+            assert.ok(cirText.includes(net), `.cir plot net ${net} missing in ${label}`);
+          }
+        }
+        for (const im of pl.matchAll(/I\(([a-zA-Z0-9_]+)\)/g)) {
+          assert.ok(cirText.includes(im[1]), `.cir plot current I(${im[1]}) missing in ${label}`);
+        }
+      }
+    }
+  };
+
+  for (const preset of DCDC_PRESETS) {
+    const b = generateDcDcQspiceBundle(preset.state, solveDcDcDesign(preset.state));
+    assert.deepEqual(findQspiceOffGridSnapItems(b.qschContent), [], `Off-grid items in DC-DC ${preset.id}`);
+    assert.deepEqual(findQspiceOffGridSnapItems(b.cblockQschContent), [], `Off-grid items in DC-DC _cblock ${preset.id}`);
+    assertPlotDirectivesValid(`DC-DC:${preset.id}`, b.qschContent, b.cirContent);
+    assertPlotDirectivesValid(`DC-DC_CB:${preset.id}`, b.cblockQschContent);
+  }
+
+  for (const variant of [
+    { ...DCDC_PRESETS[0].state, clampVariant: 'active-clamp' as const },
+    { ...DCDC_PRESETS[0].state, secClampMode: 'sec-rcd-clamp' as const, secSnubberEnabled: true },
+    { ...DCDC_PRESETS[3].state, topology: 'llc-hb' as const },
+  ]) {
+    const b = generateDcDcQspiceBundle(variant, solveDcDcDesign(variant));
+    assert.deepEqual(findQspiceOffGridSnapItems(b.qschContent), [], `Off-grid items in variant ${variant.topology}/${variant.clampVariant}`);
+    assertPlotDirectivesValid(`VAR:${variant.topology}`, b.qschContent, b.cirContent);
+  }
+
+  for (const preset of ACDC_PRESETS) {
+    const b = generateAcDcQspiceBundle(preset.state, solveAcDcDesign(preset.state));
+    assert.deepEqual(findQspiceOffGridSnapItems(b.qschContent), [], `Off-grid items in AC-DC ${preset.id}`);
+    assert.deepEqual(findQspiceOffGridSnapItems(b.cblockQschContent), [], `Off-grid items in AC-DC _cblock ${preset.id}`);
+    assertPlotDirectivesValid(`AC-DC:${preset.id}`, b.qschContent, b.cirContent);
+    assertPlotDirectivesValid(`AC-DC_CB:${preset.id}`, b.cblockQschContent);
+  }
+
+  const comb = generateCombinedSystemQspiceBundle(
+    ACDC_PRESETS[0].state,
+    solveAcDcDesign(ACDC_PRESETS[0].state),
+    DCDC_PRESETS[1].state,
+    solveDcDcDesign(DCDC_PRESETS[1].state)
+  );
+  assert.deepEqual(findQspiceOffGridSnapItems(comb.qschContent), [], 'Off-grid items in Combined .qsch');
+  assertPlotDirectivesValid('COMBINED', comb.qschContent, comb.cirContent);
 });
 
 test('Proactive control-loop diagnostics catch oscillation/Nyquist/boost/Rsense faults & 1-click fixes restore health', () => {
@@ -3028,5 +3120,81 @@ test('Output current ripple limit (Iout_ripple_max_pct) & Battery Charger CC/CV 
     assert.equal(parsed.project.dcdcState.Iout_ripple_max_pct, chgPsfbOpt.nextState.Iout_ripple_max_pct);
   }
 });
+
+test('Capacitor engineering extras: footprint parser, ripple budget, balancing/bleeder, temp sweep, BOM CSV', () => {
+  const cyl = parseCapDimensionsMm('Ø35 × 45 mm (Snap-In P=10mm)');
+  assert.equal(cyl.height_mm, 45);
+  assert.ok(cyl.footprint_mm2 > 1200, 'Ø35 mm snap-in courtyard area should exceed 1200 mm²');
+
+  const rect = parseCapDimensionsMm('41.5 × 28.0 × 37.0 mm (4-Pin)');
+  assert.equal(rect.height_mm, 37);
+  assert.ok(rect.footprint_mm2 > 1100, 'Rectangular MKP footprint area should exceed 1100 mm²');
+
+  // HV series-stacked DC-Link analysis
+  const analysis = computeCapacitorEngineeringAnalysis({
+    role: 'dc-link-bulk',
+    C_eff_uF: 840,
+    ESR_eff_mOhm: 48,
+    ESL_eff_nH: 4.5,
+    V_op_pk_V: 416,
+    I_hf_rms_A: 8.5,
+    I_lf_rms_A: 4.2,
+    f_sw_kHz: 65,
+    f_lf_Hz: 100,
+    seriesCount: 2,
+    parallelQty: 3,
+    P_loss_per_cap_W: 0.95,
+    Rth_ca_CW: 11.5,
+    Tmax_C: 105,
+    L0_hrs: 3000,
+    totalFootprint_mm2: 7992,
+    maxHeight_mm: 45,
+    Pout_W: 2000,
+    V_min_op_V: 320,
+    targetHoldup_ms: 20,
+    targetRipple_pct: 5,
+    prechargeR_Ohm: 22,
+  });
+
+  assert.equal(analysis.needsBalancing, true, '2S stack must flag balancing resistors required');
+  assert.equal(analysis.needsBleeder, true, '416V HV bus must flag IEC 62368 safety bleeder');
+  assert.ok(analysis.R_bal_kOhm >= 4.7 && analysis.R_bal_kOhm <= 470, 'E24 R_bal should be in practical kΩ range');
+  assert.ok(analysis.bleederDischarge60V_s > 0 && analysis.bleederDischarge60V_s <= 5.5, 'Bleeder should discharge HV bus below 60V promptly');
+  assert.ok(analysis.dV_total_pp_V > analysis.dV_C_pp_V, 'Total ripple must include both ΔV_C and ΔV_ESR');
+  assert.ok(analysis.holdupTime_ms !== null && analysis.holdupTime_ms > 5, 'Hold-up time should compute in ms');
+  assert.equal(analysis.tempSweep.length, 7, 'Ambient temperature sweep should cover 25..85°C in 7 steps');
+  assert.ok(
+    analysis.tempSweep[0].L10_kHrs > analysis.tempSweep[6].L10_kHrs,
+    'L10 lifetime must monotonically decrease as ambient rises from 25°C to 85°C'
+  );
+
+  // BOM CSV generation across all DC-DC capacitor banks
+  const dcdcState = { ...DCDC_PRESETS[0].state };
+  const dcdcRes = solveDcDcDesign(dcdcState);
+  const acdcState = { ...ACDC_PRESETS[0].state };
+  const acdcRes = solveAcDcDesign(acdcState);
+  const reqs = extractCircuitCapacitors('dcdc', dcdcState, dcdcRes, acdcState, acdcRes);
+  const csv = buildCapacitorBomCsv(
+    reqs.map((req) => ({
+      req,
+      sol: solveCapacitorBank(req, {}, UNLOCKED_CAP_BANK_LOCKS),
+      hybridSol:
+        req.id === 'dcdc-out-cap'
+          ? solveHybridCapBank(getDefaultHybridCapBank('dcdc-cout', dcdcState), {
+              fsw_kHz: dcdcRes.fRipple_out_kHz,
+              f_lf_Hz: 0,
+              I_hf_rms_A: dcdcRes.ICo_rms_A,
+              I_lf_rms_A: 0,
+              V_op_pk_V: dcdcState.Vout_V * 1.05,
+              Tamb_C: dcdcState.Tamb_C,
+            })
+          : undefined,
+    }))
+  );
+  const lines = csv.trim().split('\n');
+  assert.ok(lines[0].startsWith('Designator,Bank_Name,Architecture,'), 'BOM CSV header must match schema');
+  assert.ok(lines.length > reqs.length, 'BOM CSV must expand hybrid branches into individual rows');
+});
+
 
 
